@@ -52,3 +52,41 @@ dialog{border:1px solid var(--border);border-radius:20px;width:min(630px,94vw);m
 #filter .row select{max-width:min(220px,100%)}.tagpicker summary{font-size:13px}
 @media(max-width:930px){.subjects{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.overview{grid-template-columns:repeat(2,minmax(0,1fr))}.hero .row{gap:7px}.hero button{padding:9px 11px}}
 @media(max-width:590px){.subject{padding:10px 9px;gap:2px}.subject strong{font-size:15px}.subject small,.subject span+span{font-size:11px}.subjects{gap:6px;margin:12px 0}.overview{grid-template-columns:minmax(0,1fr)}.hero .row{margin-top:14px}.hero .row button{padding:8px 10px;font-size:13px}.bar select{max-width:100%}.topic-list span{padding:7px 12px}.top nav{justify-content:flex-start}.top nav button{flex:1}.top nav button.active:after{left:8px;right:8px}.bar .row{max-width:100%}.stat b{font-size:19px}}
+.page-title:has(.sticker-open){display:flex;align-items:center;gap:16px}
+.sticker-open{flex:none;flex-direction:column;gap:0;border:none;background:none;padding:0;color:var(--teal);width:80px}
+.sticker-open img,.sticker-frame img{object-fit:contain;width:100%;height:77px}
+.sticker-open img{filter:drop-shadow(0 2px 1px #3b42271f)}
+.sticker-open span{font-size:12px;line-height:1.55;border:1px solid #cadacf;padding:1px 9px;border-radius:16px;background:white;margin-top:-3px;position:relative}
+.sticker-open:hover{background:none}.sticker-open:hover span{background:var(--wash);border-color:#8eb9a8}
+.sticker-open .icon{width:34px;height:34px;padding:5px;background:#fff;border:1px dashed #94b9a3;border-radius:50%;margin-bottom:7px}
+.sticker-print:empty{display:none}
+#stickerGallery{max-height:48vh;overflow:auto;padding:4px;margin-inline:-4px}
+#stickerGallery h3{font-size:14px}#stickerGallery small{margin-left:4px}
+.sticker-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:9px}
+.sticker-cell,.sticker-upload{position:relative;min-width:0}
+.sticker-cell label{display:block}
+.sticker-cell input,.sticker-upload input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:1}
+.sticker-frame{display:grid;grid-template-columns:100%;justify-items:center;align-items:center;gap:7px;color:#455951;font-size:13px;border:1px solid var(--border);border-radius:13px;padding:13px 7px 7px;background:#fafbf8}
+.sticker-frame span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.sticker-frame img,.sticker-none{height:95px}
+.sticker-none{display:grid;place-items:center;width:100%}
+.sticker-none:before{content:'';width:33px;height:33px;border-radius:50%;border:2px solid #a2b1ab;background:linear-gradient(45deg,transparent 47%,#a2b1ab 48% 52%,transparent 53%)}
+.sticker-cell input:hover+.sticker-frame{border-color:#8eb9a8}
+.sticker-cell input:checked+.sticker-frame{background:#edf7f1;border-color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal);font-weight:600;color:var(--teal)}
+.sticker-cell input:checked+.sticker-frame:before{content:"✓";position:absolute;left:6px;top:6px;border-radius:50%;height:20px;width:20px;line-height:20px;background:var(--teal);color:white;text-align:center}
+.sticker-cell input:focus-visible+.sticker-frame,.sticker-upload:has(input:focus-visible){outline:2px solid var(--teal);outline-offset:2px}
+.sticker-cell button{position:absolute;z-index:2;right:5px;top:5px;width:26px;height:26px;border-radius:50%;padding:0;font-size:19px}
+.sticker-cell button:hover{background:#ffefe6;color:#a04425;border-color:#e2b7a6}
+#stickerPicker .split{flex-wrap:wrap}#stickerPicker .check{flex:1 1 190px}
+#stickerPicker .check:has(:disabled){color:var(--muted)}
+#stickerPicker .check input{flex:none}
+#stickerHelp span{display:inline-block}
+#stickerPicker .sticker-upload{color:var(--teal);border-style:dashed;border-color:#86b59f}
+@media(max-width:590px){
+ .page-title:has(.sticker-open){gap:10px}
+ .sticker-open{width:68px}.sticker-open img{height:64px}
+ .sticker-grid{gap:6px}.sticker-frame{padding:12px 3px 6px;font-size:12px}
+ .sticker-frame img,.sticker-none{height:clamp(55px,17vw,85px)}
+ .sticker-cell button{top:2px;right:2px;width:23px;height:23px}
+ .sticker-cell input:checked+.sticker-frame:before{left:3px;top:3px;width:16px;height:16px;line-height:16px}
+}

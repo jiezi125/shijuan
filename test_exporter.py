@@ -20,10 +20,10 @@ class ExportTest(unittest.TestCase):
                       text='已知 x₁ ∈ ℝ 且 x₁ > 0，求 √9 的值。', answer='三',
                       solution='示例过程', tags=['实数'], cause='测试错因')
 
-    def render(self, items, **options):
+    def render(self, items, title='专项练习', **options):
         pdf, docx = self.root / 'book.pdf', self.root / 'book.docx'
         for dest in (pdf, docx):
-            exporter.build(items, '专项练习', dest, options)
+            exporter.build(items, title, dest, options)
         with pymupdf.open(pdf) as f:
             self.pages = [p.get_text() for p in f]
             self.images = [im for p in f for im in p.get_image_info()]
@@ -82,6 +82,57 @@ class ExportTest(unittest.TestCase):
             self.assertEqual(text.count('√9'), 2)
         self.assertFalse(self.images)
         self.assertFalse(self.doc.inline_shapes)
+
+    def test_sticker_in_first_heading_only(self):
+        sticker = self.root / '贴纸.png'
+        for w, h in ((100, 100), (90, 360), (240, 60)):
+            with self.subTest(width=w, height=h):
+                Image.new('RGBA', (w, h), (36, 136, 190, 145)).save(sticker)
+                title = '高考专题复习' * (1 if w == h else 10)
+                data = sticker if w == h else sticker.read_bytes()
+                self.render([self.q], title=title, mode='text', sticker=data)
+                self.assertEqual(len(self.pages), 2)
+                self.assertIn('参考答案与解析', self.pages[1])
+                self.assertEqual(len(self.images), 1)
+                with pymupdf.open(self.root / 'book.pdf') as pdf:
+                    page = pdf[0]
+                    box = pymupdf.Rect(page.get_image_info()[0]['bbox'])
+                    self.assertAlmostEqual(box.width / box.height, w / h, places=4)
+                    self.assertAlmostEqual(max(box.width, box.height), exporter.STICKER_SIZE, places=3)
+                    self.assertGreater(box.x0, 440)
+                    self.assertGreater(box.y0, 50)
+                    self.assertLess(box.x1, 540)
+                    self.assertLess(box.y1, page.search_for('解答题')[0].y0)
+                    self.assertFalse(page.get_textbox(box).strip())
+                    self.assertIn(title, page.get_text().replace('\n', ''))
+                self.assertEqual(len(self.doc.inline_shapes), 1)
+                shape = self.doc.inline_shapes[0]
+                self.assertAlmostEqual(shape.width / shape.height, w / h, places=4)
+                self.assertAlmostEqual(max(shape.width, shape.height).cm, 2.4, places=3)
+                left, right = self.doc.tables[0].rows[0].cells
+                self.assertIn(title, left.text)
+                self.assertIn('共 1 题', left.text)
+                self.assertEqual(len(right._tc.xpath('.//wp:inline')), 1)
+
+    def test_sticker_with_question_image(self):
+        qpic, sticker = self.root / 'crop.png', self.root / 'sticker.png'
+        Image.new('RGB', (360, 120), 'white').save(qpic)
+        Image.new('RGBA', (140, 140), 'blue').save(sticker)
+        q = dict(self.q, image=qpic)
+        self.render([q], answers=False, sticker=sticker)
+        self.assertEqual(len(self.pages), 1)
+        self.assertEqual(len(self.images), 2)
+        self.assertLess(self.images[0]['bbox'][3], self.images[1]['bbox'][1])
+        self.assertEqual(len(self.doc.inline_shapes), 2)
+        self.render([q], answers=False, sticker=None)
+        self.assertEqual(len(self.images), 1)
+        self.assertEqual(len(self.doc.inline_shapes), 1)
+        self.assertFalse(self.doc.tables)
+
+    def test_sticker_unavailable(self):
+        for invalid in ('unresolved-id', self.root / 'missing.png', b'bad-image'):
+            with self.assertRaisesRegex(ValueError, '贴纸'):
+                self.render([self.q], sticker=invalid)
 
     def test_long_text_without_orphan_title(self):
         q = dict(self.q, text='题干测试。\n' * 120 + '题干结束',

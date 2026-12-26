@@ -4,6 +4,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const demo=new URLSearchParams(location.search).get('demo')==='1', ns=demo?'demo':'own'
 let kinds=[], core=[]
 const dbKey='sj-book-'+ns,booksKey=dbKey+'-by-subject'
+const stickerKey=dbKey+'-stickers'
 let state,all=[],current='home',pid='',qid='',pg=1,drawing='',draft,dirty=false,limit=40
 let filters={},noticeTimer,homeSub='',insSub='',reply,action='solve'
 let books=new Map(),bookSub='',questionById=new Map()
@@ -17,7 +18,7 @@ const select=(n,opts,v,more='')=>`<select name="${n}" ${more}>${opts.map(t=>{con
 const tick=(n,t,on=true)=>`<label class="check"><input type="checkbox" name="${n}" value="1" ${on?'checked':''}>${t}</label>`
 const tile=(i,c='')=>`<span class="tile ${c}">${icon(i)}</span>`
 const empty=(i,h,t,b='')=>`<div class="empty">${tile(i)}<h3>${h}</h3><p>${t}</p>${b}</div>`
-const head=(h,s,b='')=>`<div class="bar"><div><h1>${esc(h)}</h1><p class="sub">${esc(s)}</p></div><div class="row">${b}</div></div>`
+const head=(h,s,b='',sticker=false)=>`<div class="bar"><div class="page-title">${sticker?stickerButton():''}<div><h1>${esc(h)}</h1><p class="sub">${esc(s)}</p></div></div><div class="row">${b}</div></div>`
 const labels=q=>q.tags.map(t=>btn('tag',esc(t),'tag',t)).join(' ')
 const formData=s=>Object.fromEntries(new FormData($(s)))
 const paper=()=>state.papers.find(p=>p.id===pid), question=()=>all.find(q=>q.id===qid)
@@ -41,7 +42,8 @@ const status=q=>`<span class="stamp ${!done(q)?'gray':wrong(q)?'orange':''}">${!
 const modal=$('#dialog')
 function popup(h,body,wide=false){
  modal.className=wide?'wide':''
- modal.innerHTML=`<div class="bar"><h2>${esc(h)}</h2>${btn('close','关闭 ×','link')}</div>${body}`
+ modal.setAttribute('aria-labelledby','dialog-title')
+ modal.innerHTML=`<div class="bar"><h2 id="dialog-title">${esc(h)}</h2>${btn('close','关闭 ×','link')}</div>${body}`
  if(!modal.open)modal.showModal()
  modal.scrollTop=0
 }
@@ -106,6 +108,95 @@ function persist(){
   else books.set(sub,freshBook(sub))
  }
  localStorage.setItem(booksKey,JSON.stringify({active:bookSub,books:rows}))
+}
+// 贴纸选择独立于选题。清空练习册时仍保留，浏览器只存图片编号和打印偏好。
+let stickerDraft,stickerSub=''
+function stickerSettings(){
+ return new Map(JSON.parse(localStorage.getItem(stickerKey)||'[]'))
+}
+function stickerFor(sub,settings=stickerSettings()){
+ const {id,print}=settings.get(sub)??{id:'read',print:true}
+ return {item:state.stickers?.find(s=>s.id===id),print}
+}
+function stickerImage(item){
+ return `<img alt="" src="${esc(endpoint('sticker',{id:item.id}))}" loading="lazy">`
+}
+function stickerSubject(){
+ return scope()||(books.has(stickerSub)?stickerSub:bookSub)
+}
+function stickerButton(){
+ const sub=stickerSubject(),{item}=stickerFor(sub)
+ const label=scope()?(item?'换贴纸':'添加贴纸'):'分科贴纸'
+ const desc=sub+' · '+(item?item.name:'无贴纸')+'，'+label
+ return `<button type="button" class="sticker-open" data-act="stickers" aria-haspopup="dialog" aria-label="${esc(desc)}" title="${esc(desc)}">
+ ${item?stickerImage(item):icon('plus')}<span>${label}</span></button>`
+}
+function stickerPrintControl(){
+ const {item,print}=stickerFor(bookSub)
+ return item?tick('printSticker','首页打印贴纸',print):''
+}
+function updateSticker(){
+ // 保留用户在搜索框中尚未提交的文字。
+ const button=$('#main .sticker-open'),control=$('#export .sticker-print')
+ if(button)button.outerHTML=stickerButton()
+ if(control)control.innerHTML=stickerPrintControl()
+}
+function openStickers(){
+ stickerDraft=stickerSettings()
+ const sub=stickerSubject()
+ popup('错题本贴纸',`<form id="stickerPicker" class="stack">
+ <div class="row">${scope()?input('stickerSub',sub,'hidden')+`<strong>${esc(sub)}</strong>`:select('stickerSub',subjects(),sub,'aria-label="设置贴纸的学科"')}<small>每科可以选不同的贴纸。</small></div>
+ <div id="stickerGallery" role="group" aria-label="选择贴纸"></div>
+ <div class="split"><label class="btn small sticker-upload">${icon('plus')}添加图片<input type="file" name="file" accept="image/png,image/jpeg,image/webp" aria-describedby="stickerHelp"></label>
+ <small id="stickerHelp">PNG、JPG、WebP 静态图，<span>上限 8 MB、1600 万像素</span><br>选图即存入本机，保存设置后用于这一科。</small></div>
+ <div class="split separate">${tick('stickerPrint','在练习册首页打印贴纸')}
+ <button class="primary" type="submit">保存设置</button></div></form>`)
+ drawStickers()
+}
+function drawStickers(){
+ const form=$('#stickerPicker'),sub=form.elements.stickerSub.value
+ const {item,print}=stickerFor(sub,stickerDraft),items=state.stickers||[]
+ const card=({id,name,builtin})=>`<div class="sticker-cell">
+ <label><input type="radio" name="sticker" value="${esc(id)}" ${id===(item?.id||'')?'checked':''}>
+ <span class="sticker-frame">${id?stickerImage({id}):'<span class="sticker-none"></span>'}<span title="${esc(name)}">${esc(name)}</span></span></label>
+ ${builtin?'':`<button type="button" data-act="deleteSticker" data-val="${esc(id)}" aria-label="删除贴纸 ${esc(name)}" title="删除贴纸">×</button>`}</div>`
+ const mine=items.filter(s=>!s.builtin)
+ $('#stickerGallery').innerHTML=`<h3>阿尔托莉雅·卡斯特 <small>同人贴纸</small></h3>
+ <div class="sticker-grid">${items.filter(s=>s.builtin).map(card).join('')}${card({id:'',name:'不使用',builtin:true})}</div>
+ ${mine.length?`<h3 class="mt">我的贴纸</h3><div class="sticker-grid">${mine.map(card).join('')}</div>`:''}`
+ form.elements.stickerPrint.checked=!!item&&print
+ form.elements.stickerPrint.disabled=!item
+}
+async function uploadSticker(field){
+ const file=field.files[0],form=field.form
+ if(!file)return
+ field.value=''
+ if(file.size>8*1024*1024)throw Error('请选择不超过 8 MB 的图片')
+ const data=new FormData()
+ data.append('file',file)
+ const item=await busy('正在添加贴纸…',()=>api('sticker',data))
+ state.stickers=[item,...state.stickers.filter(s=>s.id!==item.id)]
+ if(!modal.open||!form.isConnected)return
+ const sub=form.elements.stickerSub.value
+ stickerDraft.set(sub,{id:item.id,print:stickerFor(sub,stickerDraft).print})
+ drawStickers()
+ $('#stickerPicker input:checked[type=radio]').focus()
+}
+async function deleteSticker(id){
+ const item=state.stickers.find(s=>s.id===id),form=$('#stickerPicker')
+ if(!item||item.builtin||!confirm('删除“'+item.name+'”？所有选用它的学科会改为不使用贴纸，已导出的文件不受影响。'))return
+ await busy('正在删除贴纸…',()=>api('sticker-delete',{id}))
+ state.stickers=state.stickers.filter(s=>s.id!==id)
+ const saved=stickerSettings()
+ for(const choices of [saved,stickerDraft]){
+  for(const [sub,choice] of choices)if(choice.id===id)choices.set(sub,{...choice,id:''})
+ }
+ localStorage.setItem(stickerKey,JSON.stringify([...saved]))
+ updateSticker()
+ if(modal.open&&form.isConnected){
+  drawStickers()
+  $('#stickerPicker input:checked[type=radio]').focus()
+ }
 }
 function pickQuestion(id,checked){
  const sub=questionById.get(id).p.subject,b=books.get(sub)
@@ -378,7 +469,7 @@ function phrase(){
 function bank(){
  const bad=current==='wrong',f=filters,qs=filterQs(),papers=state.papers.filter(p=>!f.sub||p.subject===f.sub),tags=[...new Set(all.filter(q=>!f.sub||q.p.subject===f.sub).flatMap(q=>q.tags.length?q.tags:['未标知识点']))]
  const multi=qs.some(q=>q.p.subject!==qs[0].p.subject)
- return head(bad?'错题本':'全部题目',bad?'包含部分失分，独立复做成功后仍保留初次记录。':'按试卷、题型或知识点检索，每一道题都保留出处。',btn('practice','生成专项练习')+btn('nav',bookLabel(),'primary','book'))+
+ return head(bad?'错题本':'全部题目',bad?'包含部分失分，独立复做成功后仍保留初次记录。':'按试卷、题型或知识点检索，每一道题都保留出处。',btn('practice','生成专项练习')+btn('nav',bookLabel(),'primary','book'),bad)+
  `<form class="card mb" id="filter"><div class="row mb">${input('search',f.search,'search','class="grow" placeholder="题干、卷名、错因或考点"')+select('sub',[['','全部学科'],...subjects()],f.sub)+select('kind',[['','全部题型'],...kinds],f.kind)+select('tag',[['','全部知识点'],...tags],f.tag)}</div>
  <div class="row">${select('paper',[['','全部试卷'],...papers.map(p=>[p.id,p.subject+' · '+p.title])],f.paper,'style="max-width:220px"')+select('status',[['','全部状态'],...(bad?[['todo','待独立复做'],['again','已独立做对'],['repeat','曾反复失分或用提示']]:[['pending','未批'],['bad','失分题'],['good','满分题']])],f.status)}
  起始日期 ${input('start',f.start,'date')}<button class="primary push">查询</button>${btn('clearfilter','重置','link')}</div></form>
@@ -466,13 +557,14 @@ function book(){
  const tabs=`<div class="subjects book-tabs" role="group" aria-label="切换学科练习册">${subjects().map((sub,i)=>
   `<button type="button" data-act="bookSub" data-val="${esc(sub)}" class="subject s${i}" aria-pressed="${sub===bookSub}"><span><strong>${esc(sub)}</strong><small>${books.get(sub).ids.size} 题</small></span></button>`
  ).join('')}</div>`
- return head('分科组卷台','每科单独选题、命名和导出。切换学科会保留其他科的练习。',btn('nav','继续选题','','bank')+(profile(bookSub)?btn('practice','生成新题','picked'):''))+tabs+
+ return head('分科组卷台','每科单独选题、命名和导出。切换学科会保留其他科的练习。',btn('nav','继续选题','','bank')+(profile(bookSub)?btn('practice','生成新题','picked'):''),true)+tabs+
  (!qs.length?`<section class="card">${empty('book',esc(bookSub)+'练习册还没有题','从这科的题库或错题本里选题，选好后可以下载 PDF 或 Word。',btn('nav','从错题本选题','primary','wrong'))}</section>`:
  `<div class="grid"><section class="card"><div class="bar"><h2>${esc(bookSub)}练习 · ${qs.length} 题</h2><div class="row">${btn('dedup','同题去重','small')+btn('clearbook','清空本学科','link small')}</div></div>
  ${qs.map((q,i)=>(q.kind!==qs[i-1]?.kind?`<h3 class="steps">${q.kind}</h3>`:'')+qrow(q,true,i)).join('')}</section>
  <aside class="card sticky"><form id="export" class="stack"><h2>${esc(bookSub)} · A4 打印设置</h2>
  ${fld('练习册名称',input('title',b.title,'text','required maxlength=60'))}
  ${tick('answers','卷末附答案与分步解析',b.answers)+tick('sources','保留原卷与题号出处',b.sources)+tick('text','优先用可编辑文字代替原图',b.text)}
+ <div class="sticker-print">${stickerPrintControl()}</div>
  <p class="sub">默认保留原题截图。若有手写批注，请检查题面。文字模式可能丢失图形与公式，请先校对。</p>
  ${missing?`<p class="banner warn">${missing} 题缺少解析。可在原题中补录，或用解题助手生成后核对。</p>`:''}
  <p class="sub">只导出当前学科。先客观题后主观题，同题型由易到难。留白可在原题里按厘米修改。</p>
@@ -507,6 +599,7 @@ function help(){
  popup('拾卷使用说明',`<div class="stack"><h3>1　导入空白卷，另存作答材料</h3><p>优先用文字版 PDF。照片需正对纸面，尽量裁掉桌面。答题卡、参考答案和教师批改作为附件随卷保存。</p>
  <h3>2　校对后集中登分</h3><p>先看题号和框。少题点「框新题」，跨页点「接续题框」。检查分值、题型、难度和知识点。整卷登分时可用 Tab 跳题。</p>
  <h3>3　分科组卷</h3><p>在首页输入“最近三周物理电场错题”，或在错题本按考点筛选。每科都有自己的练习册，可选多个专题。组卷台顶部切换学科，分别下载 PDF 或 Word。</p>
+ <p>点错题本或组卷台标题旁的贴纸，可以换一款、添加自己的图片或选「不使用」。想把贴纸留在屏幕上，取消勾选「首页打印贴纸」。</p>
  <h3>4　重练与补弱</h3><p>用纸笔作答，再点「复做」核对解析并记录结果。首次得分和复做分开。分析页先看各科，再点进学科明细，查看失分和待复做的考点。</p>
  <h3>5　题目与隐私</h3><p>六科都能选一个或多个专题离线练习。可从<a href="https://www.jyeoo.com/" target="_blank" rel="noreferrer">菁优网挑选真题 ↗</a>后自行导入。AI 需自行配置或复制提示词，发送前请去掉姓名和考号。</p>
  <p class="banner">本地数据保存在程序目录下的 data 文件夹。定期点「备份」，用法及恢复步骤见文件夹中的使用说明。演示数据独立保存。</p>
@@ -546,6 +639,8 @@ async function click(a,v,b){
   go(v,['bank','wrong','book'].includes(v)&&sub?{sub}:{})
   break}
  case 'bookSub':go('book',{sub:v});break
+ case 'stickers':openStickers();break
+ case 'deleteSticker':await deleteSticker(v);break
  case 'subject':homeSub=homeSub===v?'':v;render();break
  case 'subjectHome':homeSub=v;go('home');break
  case 'analyze':insSub=v;go('insight');break
@@ -671,7 +766,16 @@ async function submit(e){
  case 'scores':await act({op:'scores',scores:values});draft=null;modal.close();render();toast('得分已更新');break
  case 'redo':{const q=all.find(q=>q.id===values.qid)
   await act({op:'retry',...values},q.p);draft=null;modal.close();render();toast('已记录本次复做');break}
- case 'export':await busy('正在排版'+bookSub+'练习册…',()=>api('export',{...values,subject:bookSub,ids:ordered().map(q=>q.id),format:e.submitter.value},true));break
+ case 'stickerPicker':{
+  localStorage.setItem(stickerKey,JSON.stringify([...stickerDraft]))
+  stickerSub=values.stickerSub
+  modal.close();updateSticker();$('#main .sticker-open').focus();toast('贴纸设置已保存')
+  break}
+ case 'export':{
+  const {printSticker,...options}=values,{item}=stickerFor(bookSub)
+  if(printSticker&&item)options.sticker=item.id
+  await busy('正在排版'+bookSub+'练习册…',()=>api('export',{...options,subject:bookSub,ids:ordered().map(q=>q.id),format:e.submitter.value},true))
+  break}
  }
 }
 document.addEventListener('click',e=>{
@@ -695,6 +799,19 @@ document.addEventListener('input',e=>{
 })
 document.addEventListener('change',e=>{
  const t=e.target
+ if(t.closest('#stickerPicker')){
+  const fields=t.form.elements
+  if(t.name==='stickerSub')drawStickers()
+  else if(t.name==='file')uploadSticker(t).catch(fail)
+  else{
+   const sub=fields.stickerSub.value,id=fields.sticker.value
+   const print=t.name==='stickerPrint'?t.checked:stickerFor(sub,stickerDraft).print
+   fields.stickerPrint.disabled=!id
+   fields.stickerPrint.checked=!!id&&print
+   stickerDraft.set(sub,{id,print})
+  }
+  return
+ }
  if(t.name==='subject'){
   if(t.form.getAttribute('id')==='practice')practiceOptions(t.value)
   else if(t.form.elements.customSubject){
@@ -713,7 +830,11 @@ document.addEventListener('change',e=>{
  if(t.name==='pg'){pg=+t.value;render()}
  if(t.name==='homeSub'){homeSub=t.value;render()}
  if(t.name==='insSub'){insSub=t.value;render()}
- if(t.closest('#export')&&t.type==='checkbox'){books.get(bookSub)[t.name]=t.checked;persist()}
+ if(t.closest('#export')&&t.name==='printSticker'){
+  const saved=stickerSettings()
+  saved.set(bookSub,{id:stickerFor(bookSub,saved).item?.id||'',print:t.checked})
+  localStorage.setItem(stickerKey,JSON.stringify([...saved]))
+ }else if(t.closest('#export')&&t.type==='checkbox'){books.get(bookSub)[t.name]=t.checked;persist()}
  if(t.dataset.check){pickQuestion(t.dataset.check,t.checked);drawNavigation();const b=$('#main [data-act=nav][data-val=book]');if(b)b.textContent=bookLabel()}
  if(t.closest('#filter')&&t.type!=='search'){filters=formData('#filter');if(t.name==='sub'){filters.tag='';filters.paper=''}limit=40;render()}
 })

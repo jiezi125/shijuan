@@ -1,6 +1,7 @@
 """A4 practice sheets for one subject, ordered by question type and difficulty."""
 from collections import Counter
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 from threading import Lock
 from xml.sax.saxutils import escape
@@ -16,13 +17,15 @@ from reportlab.lib.units import cm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (SimpleDocTemplate, Paragraph, Image as PdfImage,
-                                PageBreak, KeepTogether, Spacer)
+                                PageBreak, KeepTogether, Spacer, Table)
 
 TEAL = '145B56'
 INK = '17282C'
 MUTED = '4A6066'
 MARGIN = 1.95 * cm
 WIDTH = A4[0] - 2 * MARGIN - 12
+STICKER_SIZE = 2.4 * cm
+STICKER_COLUMN = STICKER_SIZE + 12
 STYLES = {
     # size, leading, color, bold, space before, space after
     'title': (20, 29, INK, True, 0, 7),
@@ -57,11 +60,28 @@ def _image(q, mode):
     return str(path), factor * w, factor * h
 
 
+def _sticker(source):
+    """Only the application resolves sticker IDs to local PNG data."""
+    if not isinstance(source, (Path, bytes)):
+        raise ValueError('请从贴纸库选择图片')
+    try:
+        data = source.read_bytes() if isinstance(source, Path) else source
+        with Image.open(BytesIO(data), formats=['PNG']) as image:
+            w, h = image.size
+            image.verify()
+    except (OSError, ValueError, SyntaxError) as exc:
+        raise ValueError('贴纸无法读取，请重新选择或关闭贴纸') from exc
+    factor = STICKER_SIZE / max(w, h)
+    return BytesIO(data), w * factor, h * factor
+
+
 def _blocks(items, title, opts, subject):
     """Yield related rows together so each renderer can keep short questions intact."""
     kinds = [_clean(q.get('kind')) or '其他' for q in items]
     counts = Counter(kinds)
     intro = [('title', title), ('summary', f'共 {len(items)} 题      姓名 _______________      日期 _______________')]
+    if opts.get('sticker'):
+        intro = [('illustrated', (intro, _sticker(opts['sticker'])))]
     section = 0
     for i, (q, kind) in enumerate(zip(items, kinds), 1):
         block = intro.copy() if i == 1 else []
@@ -172,6 +192,14 @@ def _pdf(blocks, title, dest):
         canvas.drawRightString(x + WIDTH, 29, f'第 {doc.page} 页')
         canvas.restoreState()
 
+    def paragraph(key, val):
+        size, leading, color, bold, before, after = STYLES[key]
+        style = ParagraphStyle(key, fontName='ShijuanBold' if bold else 'Shijuan',
+                               fontSize=size, leading=leading, wordWrap='CJK' if re.search(r'[\u3400-\u9fff]',val) else None,
+                               textColor=colors.HexColor('#' + color),
+                               spaceBefore=before, spaceAfter=after)
+        return Paragraph(_pdf_text(val, bold), style)
+
     story = []
     for block in blocks:
         rows = []
@@ -184,19 +212,26 @@ def _pdf(blocks, title, dest):
                     val -= cm
             elif key == 'image':
                 rows.append(PdfImage(*val, hAlign='LEFT', lazy=2))
+            elif key == 'illustrated':
+                intro, sticker = val
+                left = [paragraph(*line) for line in intro]
+                rows.append(Table([[left, PdfImage(*sticker)]],
+                                  colWidths=[WIDTH - STICKER_COLUMN, STICKER_COLUMN],
+                                  minRowHeights=[STICKER_SIZE], hAlign='LEFT',
+                                  style=[('LEFTPADDING', (0, 0), (0, 0), 0),
+                                         ('ALIGN', (1, 0), (1, 0), 'CENTER'),
+                                         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                                         ('TOPPADDING', (0, 0), (-1, -1), 0),
+                                         ('BOTTOMPADDING', (0, 0), (-1, -1), 0)]))
             else:
-                size, leading, color, bold, before, after = STYLES[key]
-                style = ParagraphStyle(key, fontName='ShijuanBold' if bold else 'Shijuan',
-                                       fontSize=size, leading=leading, wordWrap='CJK' if re.search(r'[\u3400-\u9fff]',val) else None,
-                                       textColor=colors.HexColor('#' + color),
-                                       spaceBefore=before, spaceAfter=after)
-                rows.append(Paragraph(_pdf_text(val, bold), style))
+                rows.append(paragraph(key, val))
         story.append(KeepTogether(rows))
     doc.build(story, onFirstPage=page, onLaterPages=page)
 
 
 def _docx(blocks, title, dest):
     from docx import Document
+    from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
@@ -220,6 +255,51 @@ def _docx(blocks, title, dest):
         run.font.color.rgb = RGBColor.from_string(color)
         run._element.rPr.rFonts.set(qn('w:eastAsia'), '微软雅黑')
 
+    def text(p, key, val):
+        size, leading, color, bold, before, after = STYLES[key]
+        if key in ('answer', 'step', 'note'):
+            after = 1
+            leading -= 1
+        fmt = p.paragraph_format
+        fmt.space_before = Pt(before)
+        fmt.space_after = Pt(after)
+        fmt.line_spacing = Pt(leading)
+        style(p.add_run(val), size, color, bold)
+
+    def illustrated(intro, sticker):
+        # Keep the picture inline in its own column so edits cannot cover a question.
+        # Some DOCX readers place a leading table after the first body paragraph.
+        anchor = doc.add_paragraph().paragraph_format
+        anchor.space_before = anchor.space_after = Pt(0)
+        anchor.line_spacing = Pt(1)
+        anchor.keep_with_next = True
+        table = doc.add_table(rows=1, cols=2)
+        table.autofit = False
+        row = table.rows[0]
+        row.height = Pt(STICKER_SIZE)
+        left, right = row.cells
+        for col, cell, width in zip(table.columns, (left, right), (WIDTH - STICKER_COLUMN, STICKER_COLUMN)):
+            col.width = cell.width = Pt(width)
+            cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+        margin = OxmlElement('w:tcMar')
+        edge = OxmlElement('w:left')
+        edge.set(qn('w:w'), '0')
+        edge.set(qn('w:type'), 'dxa')
+        margin.append(edge)
+        left._tc.get_or_add_tcPr().insert_element_before(margin, 'w:vAlign')
+        heading = left.paragraphs[0]
+        heading.style = 'Title'
+        text(heading, *intro[0])
+        summary = left.add_paragraph()
+        text(summary, *intro[1])
+        summary.paragraph_format.space_after = Pt(0)
+        p = right.paragraphs[0]
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.line_spacing = 1.0
+        p.paragraph_format.space_after = Pt(0)
+        stream, w, h = sticker
+        p.add_run().add_picture(stream, width=Pt(w), height=Pt(h))
+
     header = section.header.paragraphs[0]
     style(header.add_run('拾卷    /    高考练习册'), 10, TEAL, True)
     footer = section.footer.paragraphs[0]
@@ -234,6 +314,9 @@ def _docx(blocks, title, dest):
         for idx, (key, val) in enumerate(block):
             if key == 'new':
                 new_page = True
+                continue
+            if key == 'illustrated':
+                illustrated(*val)
                 continue
             if key == 'blank':
                 while val > 0:
@@ -257,14 +340,7 @@ def _docx(blocks, title, dest):
                 fmt.line_spacing = 1.0
                 p.add_run().add_picture(path, width=Pt(w), height=Pt(h))
             else:
-                size, leading, color, bold, before, after = STYLES[key]
-                if key in ('answer', 'step', 'note'):
-                    after = 1
-                    leading -= 1
-                fmt.space_before = Pt(before)
-                fmt.space_after = Pt(after)
-                fmt.line_spacing = Pt(leading)
-                style(p.add_run(val), size, color, bold)
+                text(p, key, val)
     doc.save(str(dest))
 
 

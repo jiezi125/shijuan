@@ -2,11 +2,11 @@
 import sys, os, asyncio, traceback, webbrowser, argparse, time, shutil, threading
 from pathlib import Path
 from datetime import date
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 sys.path.insert(0,str(Path(__file__).resolve().parent/'vendor'))
 from aiohttp import web
 from library_db import Library, BASE, ROOT, KINDS, safe, uid, question, crop
-import tutor, school, practice
+import tutor, school, practice, stickers
 
 DATABASES = web.AppKey('databases',dict)
 
@@ -33,7 +33,9 @@ async def local_only(req,handler):
 def lib(req):
     demo = req.query.get('demo')=='1'
     if demo not in req.app[DATABASES]:
-        req.app[DATABASES][demo] = Library(demo)
+        db = Library(demo)
+        stickers.initialize(db.db)
+        req.app[DATABASES][demo] = db
     return req.app[DATABASES][demo]
 
 async def index(req):
@@ -44,8 +46,42 @@ async def state(req):
     items = db.all(True)
     return web.json_response(dict(papers=[p for p in items if not p['deleted']],
          archived=[{k:p[k] for k in ('id','subject','title','date','version')} for p in items if p['deleted']],
-         today=date.today().isoformat(), demo=db.demo, ai=tutor.configured(),
+         today=date.today().isoformat(), demo=db.demo, ai=tutor.configured(), stickers=stickers.catalog(db.db),
          catalog=school.catalog(), kinds=KINDS, spaces=school.SPACE, curves=practice.CONICS))
+
+async def sticker(req):
+    png = stickers.read(lib(req).db, req.query.get('id'))
+    return web.Response(body=png, content_type='image/png')
+
+async def add_sticker(req):
+    if req.content_type != 'multipart/form-data':
+        raise ValueError('请选择一张图片。')
+    form = await req.multipart()
+    fields = {}
+    default_name = ''
+    async for part in form:
+        key = part.name
+        if key not in ('file', 'name') or key in fields:
+            raise ValueError('一次只能添加一张贴纸。')
+        if key == 'file' and part.filename:
+            default_name = Path(unquote(part.filename)).stem
+        fields[key] = data = bytearray()
+        while chunk := await part.read_chunk():
+            data.extend(chunk)
+            if key == 'name' and len(data) > 1024:
+                raise ValueError('贴纸名称过长。')
+            if len(data) > stickers.MAX_BYTES:
+                raise ValueError('每张贴纸不能超过 8 MB。')
+    if not fields.get('file'):
+        raise ValueError('请选择一张图片。')
+    name = fields.get('name', b'').decode('utf8').strip() or default_name
+    png = await asyncio.to_thread(stickers.normalize, fields['file'])
+    return web.json_response(stickers.add(lib(req).db, name, png))
+
+async def delete_sticker(req):
+    key = (await req.json()).get('id')
+    stickers.delete(lib(req).db, key)
+    return web.json_response({'id':key})
 
 def find(p,qid):
     q = next((q for q in p['questions'] if q['id']==qid),None)
@@ -159,12 +195,15 @@ async def download(req):
     else:
         import exporter
         d = await req.json()
+        png = stickers.read(db.db,d['sticker']) if d.get('sticker') not in (None,'') else None
         items = prepare(db,d)
         ext = '.docx' if d.get('format')=='docx' else '.pdf'
         title = str(d.get('title') or '').strip()[:60] or items[0]['subject']+' · 错题本'
         name = safe(title)+ext
         file = out/(uid()+ext)
         opts = dict(answers=bool(d.get('answers')),sources=bool(d.get('sources')), mode='text' if d.get('text') else 'auto')
+        if png:
+            opts['sticker'] = png
         await asyncio.to_thread(exporter.build,items,title,file,opts)
     return web.FileResponse(file,headers={'Content-Disposition':disposition(name)})
 
@@ -225,6 +264,9 @@ def create():
     app.router.add_get('/{file:app.js|style.css|index.html}',index)
     app.router.add_get('/api/state',state)
     app.router.add_get('/api/asset',asset)
+    app.router.add_get('/api/sticker',sticker)
+    app.router.add_post('/api/sticker',add_sticker)
+    app.router.add_post('/api/sticker-delete',delete_sticker)
     app.router.add_post('/api/action',action)
     app.router.add_post('/api/upload',upload)
     app.router.add_post('/api/export',download)
