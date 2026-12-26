@@ -1,0 +1,270 @@
+"""A4 practice sheets. The caller supplies questions in the desired print order."""
+from collections import Counter
+from functools import lru_cache
+from pathlib import Path
+from threading import Lock
+from xml.sax.saxutils import escape
+import os
+import re
+
+from PIL import Image
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import cm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (SimpleDocTemplate, Paragraph, Image as PdfImage,
+                                PageBreak, KeepTogether, Spacer)
+
+TEAL = '145B56'
+INK = '17282C'
+MUTED = '4A6066'
+MARGIN = 1.95 * cm
+WIDTH = A4[0] - 2 * MARGIN - 12
+SPACE = {'单选题': .55, '多选题': .8, '填空题': 1.35, '解答题': 8}
+STYLES = {
+    # size, leading, color, bold, space before, space after
+    'title': (20, 29, INK, True, 0, 7),
+    'summary': (10, 16, MUTED, False, 0, 10),
+    'heading': (14, 22, TEAL, True, 7, 6),
+    'number': (10, 16, TEAL, True, 7, 3),
+    'source': (9, 14, MUTED, False, 0, 3),
+    'body': (11.5, 19, INK, False, 0, 3),
+    'answer': (11, 18, INK, True, 0, 3),
+    'step': (11, 18, INK, False, 0, 4),
+    'note': (10, 16, MUTED, False, 0, 5),
+}
+_lock = Lock()
+
+
+def _clean(value):
+    return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]', '',
+                  str(value or '')).strip().replace('\r\n', '\n').replace('\r', '\n').expandtabs(4)
+
+
+def _image(q, mode):
+    path = q.get('image')
+    if not path or mode == 'text':
+        return None
+    try:
+        with Image.open(path) as image:
+            w, h = image.size
+            image.verify()
+    except (OSError, ValueError, SyntaxError):
+        return None
+    factor = min(WIDTH / w, (15 * cm) / h, .82)
+    return str(path), factor * w, factor * h
+
+
+def _blocks(items, title, opts):
+    """Yield related rows together so each renderer can keep short questions intact."""
+    kinds = [_clean(q.get('kind')) or '其他' for q in items]
+    counts = Counter(kinds)
+    intro = [('title', title), ('summary', f'共 {len(items)} 题      姓名 _______________      日期 _______________')]
+    section = 0
+    for i, (q, kind) in enumerate(zip(items, kinds), 1):
+        block = intro.copy() if i == 1 else []
+        if i == 1 or kind != kinds[i - 2]:
+            section += 1
+            label = '一二三四五六七八九'[section - 1] if section <= 9 else str(section)
+            block.append(('heading', f'{label}、{kind}  （{counts[kind]} 题）'))
+        block.append(('number', f'第 {i} 题'))
+        if opts.get('sources', True):
+            source = [_clean(q.get('paper'))]
+            if q.get('page'):
+                pages = [q['page'], *(part['page'] for part in q.get('parts', []) if part.get('page'))]
+                source.append('第 ' + '、'.join(dict.fromkeys(map(_clean, pages))) + ' 页')
+            if q.get('number'):
+                source.append(f'原题 {_clean(q["number"])}')
+            if any(source):
+                block.append(('source', '  ·  '.join(filter(None, source))))
+        pic = _image(q, opts.get('mode'))
+        if pic:
+            block.append(('image', pic))
+        else:
+            block.append(('body', _clean(q.get('text')) or '题干待补'))
+        blank = float(q.get('blank') or 0)
+        block.append(('blank', (blank if blank > 0 else SPACE.get(kind, 2)) * cm))
+        yield block
+    if opts.get('answers', True):
+        for i, q in enumerate(items, 1):
+            block = [('new', None), ('title', '参考答案与解析')] if i == 1 else []
+            block.append(('number', f'第 {i} 题'))
+            block.append(('answer', '答案    ' + (_clean(q.get('answer')) or '待补')))
+            block.append(('step', '解析    ' + (_clean(q.get('solution')) or '待补')))
+            tags = q.get('tags') or []
+            if isinstance(tags, str):
+                tags = [tags]
+            if tags:
+                block.append(('note', '考点    ' + '、'.join(map(_clean, tags))))
+            if _clean(q.get('cause')):
+                block.append(('note', '错因    ' + _clean(q['cause'])))
+            yield block
+
+
+@lru_cache(maxsize=1)
+def _fonts():
+    root = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts'
+    fonts = []
+    for name, choices in [
+            ('Shijuan', ['msyh.ttc', 'Deng.ttf', 'simsun.ttc']),
+            ('ShijuanBold', ['msyhbd.ttc', 'Dengb.ttf', 'msyh.ttc', 'simsun.ttc']),
+            ('ShijuanMath', ['cambria.ttc', 'seguisym.ttf'])]:
+        for file in choices:
+            path = root / file
+            if path.is_file():
+                font = TTFont(name, str(path), subfontIndex=int(file == 'cambria.ttc'))
+                pdfmetrics.registerFont(font)
+                fonts.append(font)
+                break
+    if len(fonts) < 2:
+        raise ValueError('打印 PDF 需要安装中文字体，请安装微软雅黑或等线。')
+    return fonts
+
+
+def _pdf_text(text, bold):
+    fonts = _fonts()
+    main = fonts[int(bold)].face.charToGlyph
+    markup = []
+    fallback = False
+    for ch in text:
+        math = len(fonts) > 2 and ord(ch) not in main and ord(ch) in fonts[2].face.charToGlyph
+        if fallback != math:
+            markup.append('<font name="ShijuanMath">' if math else '</font>')
+            fallback = math
+        markup.append('<br/>' if ch == '\n' else '&#160;' if ch == ' ' else escape(ch))
+    if fallback:
+        markup.append('</font>')
+    return ''.join(markup)
+
+
+def _pdf(blocks, title, dest):
+    _fonts()
+    doc = SimpleDocTemplate(str(dest), pagesize=A4, title=title, author='拾卷',
+                            leftMargin=MARGIN, rightMargin=MARGIN,
+                            topMargin=1.95 * cm, bottomMargin=1.9 * cm)
+
+    def page(canvas, doc):
+        canvas.saveState()
+        x, y = MARGIN + 6, A4[1] - 41
+        canvas.setFillColor(colors.HexColor('#' + TEAL))
+        canvas.setFont('ShijuanBold', 10)
+        canvas.drawString(x, y + 4, '拾卷    /    高考练习册')
+        canvas.setStrokeColor(colors.HexColor('#96ABA9'))
+        canvas.setLineWidth(.45)
+        canvas.line(x, y - 5, x + WIDTH, y - 5)
+        canvas.line(x, 45, x + WIDTH, 45)
+        canvas.setFont('Shijuan', 9)
+        canvas.setFillColor(colors.HexColor('#' + MUTED))
+        canvas.drawString(x, 29, title[:24] + ('…' if len(title) > 24 else ''))
+        canvas.drawRightString(x + WIDTH, 29, f'第 {doc.page} 页')
+        canvas.restoreState()
+
+    story = []
+    for block in blocks:
+        rows = []
+        for key, val in block:
+            if key == 'new':
+                story.append(PageBreak())
+            elif key == 'blank':
+                while val > 0:
+                    rows.append(Spacer(1, min(cm, val)))
+                    val -= cm
+            elif key == 'image':
+                rows.append(PdfImage(*val, hAlign='LEFT', lazy=2))
+            else:
+                size, leading, color, bold, before, after = STYLES[key]
+                style = ParagraphStyle(key, fontName='ShijuanBold' if bold else 'Shijuan',
+                                       fontSize=size, leading=leading, wordWrap='CJK',
+                                       textColor=colors.HexColor('#' + color),
+                                       spaceBefore=before, spaceAfter=after)
+                rows.append(Paragraph(_pdf_text(val, bold), style))
+        story.append(KeepTogether(rows))
+    doc.build(story, onFirstPage=page, onLaterPages=page)
+
+
+def _docx(blocks, title, dest):
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt, RGBColor
+
+    doc = Document()
+    doc.core_properties.title = title
+    doc.core_properties.author = '拾卷'
+    section = doc.sections[0]
+    section.page_width, section.page_height = map(Pt, A4)
+    section.left_margin = section.right_margin = Pt(MARGIN + 6)
+    section.top_margin = section.bottom_margin = Pt(2.1 * cm)
+    section.header_distance = section.footer_distance = Pt(1.05 * cm)
+
+    def style(run, size, color, bold=False):
+        run.font.name = 'Cambria Math'
+        run.font.size = Pt(size)
+        run.bold = bold
+        run.font.color.rgb = RGBColor.from_string(color)
+        run._element.rPr.rFonts.set(qn('w:eastAsia'), '微软雅黑')
+
+    header = section.header.paragraphs[0]
+    style(header.add_run('拾卷    /    高考练习册'), 10, TEAL, True)
+    footer = section.footer.paragraphs[0]
+    footer.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    style(footer.add_run((title[:24] + ('…' if len(title) > 24 else '')) + '      第 '), 9, MUTED)
+    field = OxmlElement('w:fldSimple')
+    field.set(qn('w:instr'), 'PAGE')
+    footer._p.append(field)
+    style(footer.add_run(' 页'), 9, MUTED)
+    for block in blocks:
+        new_page = False
+        for idx, (key, val) in enumerate(block):
+            if key == 'new':
+                new_page = True
+                continue
+            if key == 'blank':
+                while val > 0:
+                    p = doc.add_paragraph()
+                    fmt = p.paragraph_format
+                    fmt.space_before = fmt.space_after = Pt(0)
+                    fmt.line_spacing = Pt(max(.5, min(val, cm)))
+                    fmt.keep_with_next = val > cm
+                    val -= cm
+                continue
+            p = doc.add_paragraph(style={'title': 'Title', 'heading': 'Heading 1'}.get(key))
+            fmt = p.paragraph_format
+            fmt.page_break_before = new_page
+            new_page = False
+            lengthy = isinstance(val, str) and (len(val) > 800 or val.count('\n') > 18)
+            fmt.keep_with_next = idx + 1 < len(block) and not lengthy
+            fmt.keep_together = not lengthy
+            if key == 'image':
+                path, w, h = val
+                fmt.space_after = Pt(3)
+                fmt.line_spacing = 1.0
+                p.add_run().add_picture(path, width=Pt(w), height=Pt(h))
+            else:
+                size, leading, color, bold, before, after = STYLES[key]
+                fmt.space_before = Pt(before)
+                fmt.space_after = Pt(after)
+                fmt.line_spacing = Pt(leading)
+                style(p.add_run(val), size, color, bold)
+    doc.save(str(dest))
+
+
+def build(items, title, dest, options=None):
+    """Write one editable Word document or print-ready PDF, preserving original order."""
+    items = list(items)
+    if not items:
+        raise ValueError('请先加入题目')
+    dest = Path(dest)
+    title = ' '.join(_clean(title).split()) or '我的错题本'
+    blocks = _blocks(items, title, options or {})
+    if dest.suffix.lower() == '.pdf':
+        # ReportLab uses a process-global TrueType font registry.
+        with _lock:
+            _pdf(blocks, title, dest)
+    elif dest.suffix.lower() == '.docx':
+        _docx(blocks, title, dest)
+    else:
+        raise ValueError('仅支持 PDF 和 Word 文档')

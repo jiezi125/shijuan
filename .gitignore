@@ -1,0 +1,28 @@
+# Local study records and generated files
+data/
+cache/
+*.sqlite
+*.sqlite3
+*.db
+*.zip
+
+# Local Python environment and OCR vendor package
+.venv/
+vendor/
+__pycache__/
+*.py[cod]
+
+# Editor and machine-specific settings
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# Generated print/share exports
+宣传资料/

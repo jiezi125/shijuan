@@ -1,0 +1,101 @@
+"""All fixtures use generated content and temporary storage."""
+import tempfile
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+import pymupdf
+from docx import Document
+from PIL import Image
+
+import exporter
+
+
+class ExportTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.q = dict(number='18', page=2, paper='测试卷', kind='解答题',
+                      text='已知 x₁ ∈ ℝ 且 x₁ > 0，求 √9 的值。', answer='三',
+                      solution='示例过程', tags=['实数'], cause='测试错因')
+
+    def render(self, items, **options):
+        pdf, docx = self.root / 'book.pdf', self.root / 'book.docx'
+        for dest in (pdf, docx):
+            exporter.build(items, '专项练习', dest, options)
+        with pymupdf.open(pdf) as f:
+            self.pages = [p.get_text() for p in f]
+            self.images = [im for p in f for im in p.get_image_info()]
+            self.assertTrue(all(abs(p.rect.height - 841.89) < .1 for p in f))
+        self.doc = Document(docx)
+        with ZipFile(docx) as z:
+            self.assertIn(b'PAGE', z.read('word/footer1.xml'))
+        return ''.join(self.pages), '\n'.join(p.text for p in self.doc.paragraphs)
+
+    def test_sections_and_solution_page(self):
+        first = dict(self.q, kind='单选题', text='第一题 & <题干>', answer='', solution='')
+        second = dict(self.q, parts=[{'page': 2}, {'page': 3}])
+        for text in self.render([first, second]):
+            self.assertLess(text.index('一、单选题'), text.index('二、解答题'))
+            self.assertLess(text.index('二、解答题'), text.index('参考答案与解析'))
+            self.assertIn('第一题 & <题干>', text)
+            self.assertIn('第 2、3 页', text)
+            self.assertIn('原题 18', text)
+            self.assertIn(self.q['text'], text)
+            self.assertEqual(text.count('待补'), 2)
+            self.assertIn('测试错因', text)
+            self.assertIn('示例过程', text)
+        self.assertNotIn('示例过程', self.pages[0])
+        self.assertIn('参考答案与解析', self.pages[-1])
+        self.assertTrue(next(p for p in self.doc.paragraphs
+                             if p.text == '参考答案与解析').paragraph_format.page_break_before)
+
+    def test_hidden_sources_and_solutions(self):
+        for text in self.render([self.q], answers=False, sources=False):
+            self.assertIn('第 1 题', text)
+            for private in ('原题', '测试卷', '三', '示例过程', '测试错因', '实数', '解析'):
+                self.assertNotIn(private, text)
+
+    def test_crops_and_editable_text(self):
+        qs = []
+        for i, size in enumerate(((1200, 120), (100, 1200))):
+            path = self.root / f'题图{i}.png'
+            Image.new('RGB', size, 'white').save(path)
+            qs.append(dict(self.q, image=path, blank=1.25))
+        for text in self.render(qs, answers=False):
+            self.assertNotIn('√9', text)
+        self.assertEqual(len(self.images), 2)
+        self.assertEqual(len(self.doc.inline_shapes), 2)
+        for pic, shape, ratio in zip(self.images, self.doc.inline_shapes, (10, 1/12)):
+            r = pymupdf.Rect(pic['bbox'])
+            self.assertAlmostEqual(r.width / r.height, ratio, places=4)
+            self.assertAlmostEqual(shape.width / shape.height, ratio, places=4)
+            self.assertTrue(r.x0 >= 50 and r.y0 >= 50 and r.x1 < 550 and r.y1 < 800)
+        for text in self.render(qs, answers=False, mode='text'):
+            self.assertEqual(text.count('√9'), 2)
+        self.assertFalse(self.images)
+        self.assertFalse(self.doc.inline_shapes)
+
+    def test_long_text_without_orphan_title(self):
+        q = dict(self.q, text='题干测试。\n' * 120 + '题干结束',
+                 solution='步骤测试。\n' * 125 + '解析结束')
+        for text in self.render([q]):
+            self.assertEqual(text.count('题干测试'), 120)
+            self.assertEqual(text.count('步骤测试'), 125)
+            self.assertIn('题干结束', text)
+            self.assertIn('解析结束', text)
+        self.assertIn('题干测试', self.pages[0])
+        self.assertIn('解析结束', self.pages[-1])
+
+    def test_empty_or_unavailable_inputs(self):
+        with self.assertRaises(ValueError):
+            exporter.build([], '', self.root / 'empty.pdf')
+        with self.assertRaises(ValueError):
+            exporter.build([self.q], '', self.root / 'wrong.ext')
+        for text in self.render([dict(self.q, text='', image=self.root / 'gone.png')]):
+            self.assertIn('题干待补', text)
+
+
+if __name__ == '__main__':
+    unittest.main()
