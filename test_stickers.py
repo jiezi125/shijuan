@@ -75,7 +75,7 @@ class StickerTests(AioHTTPTestCase):
 
     async def test_builtins(self):
         items = await self.catalog()
-        self.assertEqual([item['id'] for item in items], ['read', 'cheer', 'magic'])
+        self.assertEqual([item['id'] for item in items], ['cat', 'rabbit', 'fox'])
         for item in items:
             self.assertTrue(item['builtin'])
             res = await self.client.get('/api/sticker', params={'id': item['id']})
@@ -84,7 +84,7 @@ class StickerTests(AioHTTPTestCase):
                 self.assertEqual(img.format, 'PNG')
                 img.verify()
         with patch.object(server.traceback, 'print_exc'):
-            res = await self.post('sticker-delete', json={'id': 'read'})
+            res = await self.post('sticker-delete', json={'id': 'cat'})
             self.assertEqual(res.status, 400)
             self.assertIn('内置', (await res.json())['error'])
 
@@ -143,7 +143,7 @@ class StickerTests(AioHTTPTestCase):
                 self.assertEqual(len(Document(BytesIO(content)).inline_shapes), 1)
         await self.post('sticker-delete', json={'id': item['id']})
         with patch.object(server.traceback, 'print_exc'):
-            for invalid in [item['id'], 'web/stickers/read.png', ['read']]:
+            for invalid in [item['id'], 'web/stickers/cat.png', ['cat']]:
                 res = await self.post('export', json=dict(ids=ids, sticker=invalid))
                 self.assertEqual(res.status, 400)
                 self.assertIn('贴纸', (await res.json())['error'])

@@ -111,12 +111,29 @@ function persist(){
 }
 // 贴纸选择独立于选题。清空练习册时仍保留，浏览器只存图片编号和打印偏好。
 let stickerDraft,stickerSub=''
+// 这里只存原作信息。贴纸图片始终从本机读取。
+const castoria=[
+ {id:'pixiv-93854804',name:'蓝帽微笑',artist:'SeNA'},
+ {id:'pixiv-98895919',name:'踏浪',artist:'しょうぶ'},
+ {id:'pixiv-84169156',name:'星光法杖',artist:'SunTail'},
+ {id:'pixiv-106117942',name:'泡面计时',artist:'あすねこ'},
+ {id:'pixiv-110375823',name:'夏日白帽',artist:'彩雲'},
+ {id:'pixiv-83803953',name:'旅途启程',artist:'SunTail'},
+ {id:'pixiv-133659281',name:'粉色礼裙',artist:'彩雲'}
+]
+function originalLink(work,label){
+ return `<a href="https://www.pixiv.net/artworks/${work.id.slice(6)}" target="_blank" rel="noopener noreferrer" title="在 Pixiv 查看 ${esc(work.artist)} 的原作">${esc(label)} ↗</a>`
+}
 function stickerSettings(){
  return new Map(JSON.parse(localStorage.getItem(stickerKey)||'[]'))
 }
 function stickerFor(sub,settings=stickerSettings()){
  const {id,print}=settings.get(sub)??{id:'read',print:true}
- return {item:state.stickers?.find(s=>s.id===id),print}
+ const find=key=>state.stickers?.find(s=>s.id===key)
+ // 兼容旧版三款贴纸和各科的打印偏好，保留明确选择的「不使用」。
+ const old=['read','cheer','magic'].indexOf(id)
+ const item=old<0?find(id):find(castoria[old].id)||find(['cat','rabbit','fox'][old])
+ return {item,print}
 }
 function stickerImage(item){
  return `<img alt="" src="${esc(endpoint('sticker',{id:item.id}))}" loading="lazy">`
@@ -156,14 +173,23 @@ function openStickers(){
 function drawStickers(){
  const form=$('#stickerPicker'),sub=form.elements.stickerSub.value
  const {item,print}=stickerFor(sub,stickerDraft),items=state.stickers||[]
- const card=({id,name,builtin})=>`<div class="sticker-cell">
+ const card=({id,name,builtin,artist})=>`<div class="sticker-cell">
  <label><input type="radio" name="sticker" value="${esc(id)}" ${id===(item?.id||'')?'checked':''}>
  <span class="sticker-frame">${id?stickerImage({id}):'<span class="sticker-none"></span>'}<span title="${esc(name)}">${esc(name)}</span></span></label>
+ ${artist?originalLink({id,artist},artist):''}
  ${builtin?'':`<button type="button" data-act="deleteSticker" data-val="${esc(id)}" aria-label="删除贴纸 ${esc(name)}" title="删除贴纸">×</button>`}</div>`
- const mine=items.filter(s=>!s.builtin)
- $('#stickerGallery').innerHTML=`<h3>阿尔托莉雅·卡斯特 <small>同人贴纸</small></h3>
- <div class="sticker-grid">${items.filter(s=>s.builtin).map(card).join('')}${card({id:'',name:'不使用',builtin:true})}</div>
- ${mine.length?`<h3 class="mt">我的贴纸</h3><div class="sticker-grid">${mine.map(card).join('')}</div>`:''}`
+ const installed=castoria.filter(work=>items.some(s=>s.id===work.id))
+ const mine=items.filter(s=>!s.builtin&&!installed.some(work=>work.id===s.id))
+ const none={id:'',name:'不使用',builtin:true}
+ const animals=items.filter(s=>s.builtin)
+ const section=(title,group)=>group.length?`<h3>${title}</h3><div class="sticker-grid">${group.map(card).join('')}</div>`:''
+ $('#stickerGallery').innerHTML=
+  (installed.length?section('术呆 · 阿尔托莉雅·卡斯特 <small>点画师名看原作</small>',[...installed,none]):'')+
+  (installed.length?`<details class="sticker-animals" ${item?.builtin?'open':''}><summary>小动物 · 小猫、小兔、狐狸</summary><div class="sticker-grid">${animals.map(card).join('')}</div></details>`:section('小动物',[...animals,none]))+
+  section('我的贴纸',mine)+
+  (installed.length===castoria.length?'':`<details class="sticker-sources"><summary>去 Pixiv 看术呆原作</summary>
+  <p>可用「添加图片」导入你有权使用的作品。分享练习册前，请确认画师允许转载。</p>
+  <div>${castoria.map(work=>originalLink(work,work.name+' · '+work.artist)).join('')}</div></details>`)
  form.elements.stickerPrint.checked=!!item&&print
  form.elements.stickerPrint.disabled=!item
 }
@@ -186,11 +212,14 @@ async function deleteSticker(id){
  const item=state.stickers.find(s=>s.id===id),form=$('#stickerPicker')
  if(!item||item.builtin||!confirm('删除“'+item.name+'”？所有选用它的学科会改为不使用贴纸，已导出的文件不受影响。'))return
  await busy('正在删除贴纸…',()=>api('sticker-delete',{id}))
- state.stickers=state.stickers.filter(s=>s.id!==id)
  const saved=stickerSettings()
  for(const choices of [saved,stickerDraft]){
-  for(const [sub,choice] of choices)if(choice.id===id)choices.set(sub,{...choice,id:''})
+  for(const sub of new Set([...subjects(),...choices.keys()])){
+   const choice=stickerFor(sub,choices)
+   if(choice.item?.id===id)choices.set(sub,{id:'',print:choice.print})
+  }
  }
+ state.stickers=state.stickers.filter(s=>s.id!==id)
  localStorage.setItem(stickerKey,JSON.stringify([...saved]))
  updateSticker()
  if(modal.open&&form.isConnected){

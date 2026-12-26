@@ -17,11 +17,30 @@
 
 ## 给错题本换张贴纸
 
-点「错题本」或「组卷台」标题旁的小人，给每科挑一张喜欢的贴纸。内置三款阿尔托莉雅·卡斯特同人插画，也可以点「添加图片」导入自己的静态 PNG、JPG 或 WebP。
+点「错题本」或「组卷台」标题旁的贴纸，给每科挑一张喜欢的图。默认是小猫，还可以换成小兔、狐狸，或点「添加图片」导入自己的静态 PNG、JPG 或 WebP。
 
-![错题本贴纸选择窗口，包含读书、加油、施法和不使用四个选项](docs/stickers.png)
+![错题本贴纸选择窗口，可选小猫、小兔、狐狸或不使用贴纸](docs/stickers.png)
 
-默认使用「读书」。贴纸印在 PDF 和 Word 首页标题右侧，[数学周末练习](docs/分科示例/数学周末练习.pdf)里可以看到实样。想省墨就取消勾选「首页打印贴纸」，屏幕上的小人会保留。选「不使用」可以把这一科的贴纸完全关掉。
+贴纸印在 PDF 和 Word 首页标题右侧，点开[数学周末练习](docs/分科示例/数学周末练习.pdf)就能看到效果。想省墨就取消勾选「首页打印贴纸」，屏幕上仍会显示。选「不使用」可以把这一科的贴纸完全关掉。
+
+三张内置贴纸来自 [Microsoft Fluent Emoji](https://github.com/microsoft/fluentui-emoji) 的 3D 系列，按 [MIT 许可证](web/stickers/LICENSE.txt)分发。
+
+<details>
+<summary>去 Pixiv 看术呆原作 · 阿尔托莉雅·卡斯特</summary>
+
+在贴纸窗口也能找到这七幅作品。下面的名字方便认图，点链接可查看画师发布的原作。
+
+- [蓝帽微笑 · SeNA](https://www.pixiv.net/artworks/93854804)
+- [踏浪 · しょうぶ](https://www.pixiv.net/artworks/98895919)
+- [星光法杖 · SunTail](https://www.pixiv.net/artworks/84169156)
+- [泡面计时 · あすねこ](https://www.pixiv.net/artworks/106117942)
+- [夏日白帽 · 彩雲](https://www.pixiv.net/artworks/110375823)
+- [旅途启程 · SunTail](https://www.pixiv.net/artworks/83803953)
+- [粉色礼裙 · 彩雲](https://www.pixiv.net/artworks/133659281)
+
+公开版只提供原作链接。请按画师的使用说明导入图片，分享带图的练习册前也要确认授权范围。
+
+</details>
 
 ## 想换些新题练练？
 

@@ -60,12 +60,19 @@ dialog{border:1px solid var(--border);border-radius:20px;width:min(630px,94vw);m
 .sticker-open:hover{background:none}.sticker-open:hover span{background:var(--wash);border-color:#8eb9a8}
 .sticker-open .icon{width:34px;height:34px;padding:5px;background:#fff;border:1px dashed #94b9a3;border-radius:50%;margin-bottom:7px}
 .sticker-print:empty{display:none}
-#stickerGallery{max-height:48vh;overflow:auto;padding:4px;margin-inline:-4px}
+#stickerGallery{max-height:50vh;overflow:auto;padding:4px;margin-inline:-4px}
 #stickerGallery h3{font-size:14px}#stickerGallery small{margin-left:4px}
+#stickerGallery h3:not(:first-child),.sticker-sources{margin-top:16px}
+.sticker-sources{font-size:13px;border-top:1px solid var(--border);padding-top:10px}
+.sticker-sources summary,.sticker-animals summary{color:var(--teal);cursor:pointer;font-size:13px}
+.sticker-animals{margin-top:11px}
+.sticker-sources p{margin:8px 0;color:var(--muted)}
+.sticker-sources div{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px}
 .sticker-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:9px}
 .sticker-cell,.sticker-upload{position:relative;min-width:0}
-.sticker-cell label{display:block}
-.sticker-cell input,.sticker-upload input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:1}
+.sticker-cell label{position:relative;display:block}
+.sticker-cell a{display:block;text-align:center;font-size:12px;padding:3px 0;white-space:nowrap}
+.sticker-cell input,.sticker-upload input{position:absolute;inset:0;margin:0;width:100%;height:100%;opacity:0;cursor:pointer;z-index:1}
 .sticker-frame{display:grid;grid-template-columns:100%;justify-items:center;align-items:center;gap:7px;color:#455951;font-size:13px;border:1px solid var(--border);border-radius:13px;padding:13px 7px 7px;background:#fafbf8}
 .sticker-frame span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .sticker-frame img,.sticker-none{height:95px}
@@ -77,15 +84,27 @@ dialog{border:1px solid var(--border);border-radius:20px;width:min(630px,94vw);m
 .sticker-cell input:focus-visible+.sticker-frame,.sticker-upload:has(input:focus-visible){outline:2px solid var(--teal);outline-offset:2px}
 .sticker-cell button{position:absolute;z-index:2;right:5px;top:5px;width:26px;height:26px;border-radius:50%;padding:0;font-size:19px}
 .sticker-cell button:hover{background:#ffefe6;color:#a04425;border-color:#e2b7a6}
+@media(hover:hover) and (pointer:fine){
+ .sticker-cell:not(:hover):not(:focus-within) button{opacity:0;pointer-events:none}
+}
 #stickerPicker .split{flex-wrap:wrap}#stickerPicker .check{flex:1 1 190px}
 #stickerPicker .check:has(:disabled){color:var(--muted)}
 #stickerPicker .check input{flex:none}
 #stickerHelp span{display:inline-block}
 #stickerPicker .sticker-upload{color:var(--teal);border-style:dashed;border-color:#86b59f}
 @media(max-width:590px){
+ #dialog:has(#stickerPicker) .bar{margin-bottom:10px}
+ #stickerPicker .split{gap:7px}
+ #stickerPicker>*+*{margin-top:10px}
+ #stickerPicker .separate{padding-top:10px}
+ #stickerPicker .check{flex-basis:165px;font-size:13px}
+ #stickerHelp{font-size:12px}
+ #stickerGallery{max-height:clamp(160px,92vh - 300px,55vh)}
  .page-title:has(.sticker-open){gap:10px}
  .sticker-open{width:68px}.sticker-open img{height:64px}
  .sticker-grid{gap:6px}.sticker-frame{padding:12px 3px 6px;font-size:12px}
+ .sticker-cell a{font-size:11px}
+ #stickerGallery h3 small{display:block;margin:0}
  .sticker-frame img,.sticker-none{height:clamp(55px,17vw,85px)}
  .sticker-cell button{top:2px;right:2px;width:23px;height:23px}
  .sticker-cell input:checked+.sticker-frame:before{left:3px;top:3px;width:16px;height:16px;line-height:16px}

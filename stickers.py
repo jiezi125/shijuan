@@ -5,7 +5,7 @@ from PIL import Image, ImageOps
 
 from library_db import BASE, uid
 
-BUILTINS = {'read': '读书', 'cheer': '加油', 'magic': '施法'}
+BUILTINS = {'cat': '小猫', 'rabbit': '小兔', 'fox': '狐狸'}
 MAX_BYTES = 8 * 1024 * 1024
 MAX_PIXELS = 16_000_000
 MISSING = '这张贴纸不存在或已删除，请刷新后重新选择。'
