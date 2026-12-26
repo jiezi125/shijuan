@@ -51,6 +51,12 @@ class ExportTest(unittest.TestCase):
         self.assertTrue(next(p for p in self.doc.paragraphs
                              if p.text == '参考答案与解析').paragraph_format.page_break_before)
 
+    def test_english_wraps_between_words(self):
+        text = ' '.join(['experiment', 'observation', 'explanation'] * 12)
+        q = dict(self.q, subject='英语', kind='阅读题', text=text)
+        pdf, _ = self.render([q], sources=False, answers=False)
+        self.assertIn(text, ' '.join(pdf.split()))
+
     def test_hidden_sources_and_solutions(self):
         for text in self.render([self.q], answers=False, sources=False):
             self.assertIn('第 1 题', text)
@@ -95,6 +101,27 @@ class ExportTest(unittest.TestCase):
             exporter.build([self.q], '', self.root / 'wrong.ext')
         for text in self.render([dict(self.q, text='', image=self.root / 'gone.png')]):
             self.assertIn('题干待补', text)
+
+    def test_reject_cross_subject_before_render(self):
+        for fmt in ('pdf', 'docx'):
+            dest = self.root / ('invalid.' + fmt)
+            with self.assertRaisesRegex(ValueError, '分科导出'):
+                exporter.build([dict(self.q, subject='数学'), dict(self.q, subject='物理')], '', dest)
+            self.assertFalse(dest.exists())
+
+    def test_one_subject_multiple_papers(self):
+        q = dict(self.q, subject='数学')
+        items = [dict(q, paper='甲卷', text='导数题', difficulty=5),
+                 dict(q, paper='乙卷', text='数列题', difficulty=2),
+                 dict(q, paper='乙卷', text='集合题', kind='单选题', difficulty=3)]
+        for text in self.render(items):
+            questions, answers = text.split('参考答案与解析')
+            self.assertIn('甲卷', questions)
+            self.assertIn('乙卷', questions)
+            self.assertLess(questions.index('集合题'), questions.index('数列题'))
+            self.assertLess(questions.index('数列题'), questions.index('导数题'))
+            self.assertEqual(questions.count('解答题'), 1)
+            self.assertEqual(answers.count('数学'), 3)
 
 
 if __name__ == '__main__':

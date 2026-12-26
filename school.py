@@ -35,12 +35,19 @@ def scores(subject):
     return {**_DEFAULTS, **_SCORES.get(subject, {})}
 
 
-def subject_order(subject):
-    return SUBJECTS.index(subject) if subject in SUBJECTS else len(SUBJECTS)
+def single_subject(subjects):
+    """同科可以跨卷、跨专题。旧版无学科标记的独立导出仍可使用。"""
+    unique = set(subjects)
+    if not unique:
+        raise ValueError('请先加入题目')
+    if len(unique) != 1:
+        raise ValueError('每本练习册只能包含一个学科，请分科导出。')
+    return unique.pop()
 
 
 def sort_key(q):
-    return (subject_order(q.get('subject')), q.get('subject', ''), KINDS.index(q['kind']), q['difficulty'])
+    kind = q.get('kind')
+    return (KINDS.index(kind) if kind in KINDS else len(KINDS), q.get('difficulty') or 3)
 
 
 def catalog():

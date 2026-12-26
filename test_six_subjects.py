@@ -1,4 +1,4 @@
-"""六科归档、混练、导出与旧档案的集成测试。所有用例使用独立目录。"""
+"""六科归档、分科练习、导出与旧档案的集成测试。所有用例使用独立目录。"""
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,7 +18,7 @@ import tutor
 
 
 class CatalogTests(TestCase):
-    def test_mixed_practice(self):
+    def test_multi_topic_practice(self):
         catalog = school.catalog()
         self.assertEqual(list(catalog), list(school.SUBJECTS))
         for subject, profile in catalog.items():
@@ -76,7 +76,6 @@ class ApiTests(AioHTTPTestCase):
 
     async def test_practice_scores_and_print(self):
         self.assertFalse((await self.state())['papers'])
-        chosen = []
         for sub in reversed(school.SUBJECTS):
             topics = list(practice.limits(sub))[:2]
             await self.post('action',json=dict(op='practice',subject=sub,topics=topics,count=3))
@@ -84,26 +83,56 @@ class ApiTests(AioHTTPTestCase):
             self.assertEqual(p['subject'],sub)
             self.assertIn('/'+sub+'/',p['folder'])
             q = p['questions'][0]
-            chosen.append(q['id'])
             await self.post('action',json=dict(op='scores',id=p['id'],version=p['version'],scores={q['id']:0}))
             await self.post('action',json=dict(op='retry',id=p['id'],version=p['version']+1,qid=q['id'],result='独立做对'))
             revised = (await self.state())['papers'][0]['questions'][0]
             self.assertEqual(revised['score'],0)
             self.assertEqual(len(revised['attempts']),1)
-        for fmt in ['pdf','docx']:
-            r = await self.post('export',json=dict(ids=chosen+chosen,title='六科复习',format=fmt,answers=True,sources=True))
-            content = await r.read()
-            if fmt=='pdf':
-                with pymupdf.open(stream=content,filetype='pdf') as pdf:
-                    text = ''.join(page.get_text() for page in pdf)
-            else:
-                text = '\n'.join(para.text for para in Document(BytesIO(content)).paragraphs)
-            questions,answers = text.split('参考答案与解析')
-            for part in [questions,answers]:
-                positions = [part.index(s) for s in school.SUBJECTS]
-                self.assertEqual(positions,sorted(positions))
-            self.assertNotIn('第 7 题', text)
-            self.assertNotIn('待补', text)
+        for p in (await self.state())['papers']:
+            sub = p['subject']
+            chosen = [q['id'] for q in reversed(p['questions'])]
+            for fmt in ['pdf','docx']:
+                with self.subTest(subject=sub, format=fmt):
+                    data = dict(ids=chosen+chosen,subject=sub,title='重练',format=fmt,answers=True,sources=True)
+                    r = await self.post('export',json=data)
+                    content = await r.read()
+                    if fmt=='pdf':
+                        with pymupdf.open(stream=content,filetype='pdf') as pdf:
+                            text = ''.join(page.get_text() for page in pdf)
+                    else:
+                        text = '\n'.join(para.text for para in Document(BytesIO(content)).paragraphs)
+                    questions,answers = text.split('参考答案与解析')
+                    for part in [questions,answers]:
+                        self.assertIn(sub, part)
+                        self.assertIn('第 3 题', part)
+                        self.assertNotIn('第 4 题', part)
+                    self.assertNotIn('待补', text)
+
+    async def test_export_checks_original_subject(self):
+        await self.state()
+        lib = self.app[server.DATABASES][False]
+        ids = []
+        for subject, title in [('物理','电场'),('物理','电路'),('化学','溶液')]:
+            p = lib.add_set([dict(kind='填空题',text=title+'题')], title, subject=subject)
+            ids.append(p['questions'][0]['id'])
+        # 旧客户端只传题号，也可导出多张同科卷的题目。
+        response = await self.post('export',json=dict(ids=ids[:2]))
+        with pymupdf.open(stream=await response.read(),filetype='pdf') as pdf:
+            text = ''.join(page.get_text() for page in pdf)
+            self.assertIn('电场题', text)
+            self.assertIn('电路题', text)
+            self.assertNotIn('溶液题', text)
+        invalid = [(dict(ids=ids), '分科导出'),
+                   (dict(ids=ids,subject='物理'), '分科导出'),
+                   (dict(ids=ids[:2],subject='化学'), '不一致')]
+        with patch.object(server, 'crop') as crop, patch.object(server.traceback, 'print_exc'):
+            for fmt in ['pdf', 'docx']:
+                for payload, msg in invalid:
+                    r = await self.client.post('/api/export', headers={'X-Shijuan':'1'},
+                                               json=dict(payload, format=fmt))
+                    self.assertEqual(r.status, 400)
+                    self.assertIn(msg, (await r.json())['error'])
+            crop.assert_not_called()
 
     async def test_uploaded_passage_and_attachment(self):
         with pymupdf.open() as pdf:

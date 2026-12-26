@@ -134,14 +134,15 @@ async def upload(req):
 
 def prepare(db,d):
     qs = {q['id']:(p,q) for p in db.all() for q in p['questions']}
-    items = []
+    pairs = []
     for i in dict.fromkeys(d['ids']):
         if i not in qs: raise ValueError('选中题目发生变化，请刷新')
-        p,q = qs[i]
-        items.append(dict(q, paper=p['title'], subject=p['subject'], image=crop(p,q) or '',page=q.get('page')))
-    if not items: raise ValueError('请先加入题目')
-    items.sort(key=school.sort_key)
-    return items
+        pairs.append(qs[i])
+    subject = school.single_subject(p['subject'] for p,q in pairs)
+    if 'subject' in d and d['subject'] != subject:
+        raise ValueError('选中题目的学科与当前练习册不一致，请刷新后重新选题。')
+    return [dict(q, paper=p['title'], subject=subject, image=crop(p,q) or '', page=q.get('page'))
+            for p,q in pairs]
 
 async def download(req):
     db = lib(req)
@@ -160,7 +161,7 @@ async def download(req):
         d = await req.json()
         items = prepare(db,d)
         ext = '.docx' if d.get('format')=='docx' else '.pdf'
-        title = str(d.get('title') or '我的错题本').strip()[:60]
+        title = str(d.get('title') or '').strip()[:60] or items[0]['subject']+' · 错题本'
         name = safe(title)+ext
         file = out/(uid()+ext)
         opts = dict(answers=bool(d.get('answers')),sources=bool(d.get('sources')), mode='text' if d.get('text') else 'auto')

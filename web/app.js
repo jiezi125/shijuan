@@ -3,9 +3,10 @@ const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)]
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const demo=new URLSearchParams(location.search).get('demo')==='1', ns=demo?'demo':'own'
 let kinds=[], core=[]
-const dbKey='sj-book-'+ns
-let state,all=[],current='home',pid='',qid='',pg=1,drawing='',draft,dirty=false,limit=40,selected=new Set(JSON.parse(localStorage.getItem(dbKey)||'[]'))
-let filters={},title=localStorage.getItem(dbKey+'-title')||'我的重练册',noticeTimer,homeSub='',insSub='',reply,action='solve'
+const dbKey='sj-book-'+ns,booksKey=dbKey+'-by-subject'
+let state,all=[],current='home',pid='',qid='',pg=1,drawing='',draft,dirty=false,limit=40
+let filters={},noticeTimer,homeSub='',insSub='',reply,action='solve'
+let books=new Map(),bookSub='',questionById=new Map()
 const paths={paper:'M5 3h10l4 4v14H5z M14 3v6h5 M9 13h6 M9 17h5',book:'M12 6Q7 2 2 5v14q5-3 10 1 5-4 10-1V5Q17 2 12 6v14',plus:'M5 12h14M12 5v14',chart:'M3 3v18h18M8 16v-5m5 5V5m5 11V8',mark:'M6 3h12v18l-6-4-6 4z M10 8l4 4m0-4-4 4',grid:'M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z',right:'M4 12h15m-6-6 6 6-6 6',save:'M12 3v12M7 10l5 5 5-5M4 16v5h16v-5',folder:'M2 5h8l2 3h10v12H2zM2 11h20',check:'M4 12l5 5L20 6'}
 const icon=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true"><path d="${paths[k]}"/></svg>`
 const btn=(a,t,c='',v='')=>`<button type="button" data-act="${a}" data-val="${esc(v)}" class="${c}">${t}</button>`
@@ -24,7 +25,7 @@ const wrong=q=>q.score!=null && q.score<q.max_score, done=q=>q.score!=null
 const last=q=>q.attempts.at(-1)?.result, needs=q=>wrong(q)&&last(q)!=='独立做对'
 const subjects=()=>[...new Set([...core,...state.papers.map(p=>p.subject)])]
 const profile=s=>Object.hasOwn(state.catalog,s)?state.catalog[s]:null
-const scope=()=>current==='insight'?insSub:current==='home'?homeSub:current==='review'?paper()?.subject||'':filters.sub||''
+const scope=()=>current==='book'?bookSub:current==='insight'?insSub:current==='home'?homeSub:current==='review'?paper()?.subject||'':filters.sub||''
 function subjectField(){
  const value=scope()||localStorage.getItem(dbKey+'-subject')||''
  return fld('学科',select('subject',[['','请选择学科'],...subjects(),['__custom','其他学科…']],value,'required'))+
@@ -66,31 +67,75 @@ function fail(e){console.error(e);if(modal.open)alert(e.message);else toast(e.me
 async function refresh(){
  state=await api('state')
  kinds=state.kinds;core=Object.keys(state.catalog)
- if(title==='数学 · 专项重练'&&!selected.size)title='我的重练册'
  all=state.papers.flatMap(p=>p.questions.map(q=>({...q,p})))
- selected=new Set([...selected].filter(id=>all.some(q=>q.id===id)))
+ questionById=new Map(all.map(q=>[q.id,q]))
+ loadBooks()
+}
+const freshBook=sub=>({ids:new Set(),title:sub+' · 专项重练',named:false,answers:true,sources:true,text:false})
+function loadBooks(){
+ const subs=subjects(),saved=JSON.parse(localStorage.getItem(booksKey)||'null')
+ books=new Map(subs.map(sub=>[sub,freshBook(sub)]))
+ if(saved){
+  for(const [sub,data] of saved.books){
+   if(!books.has(sub))continue
+   const ids=new Set(data.ids.filter(id=>questionById.get(id)?.p.subject===sub))
+   if(ids.size)books.set(sub,{...freshBook(sub),...data,ids})
+  }
+ }else{
+  // 旧版只有一份选题。按题目真实归属拆分，原存储留给旧版使用。
+  for(const id of JSON.parse(localStorage.getItem(dbKey)||'[]')){
+   const q=questionById.get(id)
+   if(q)books.get(q.p.subject).ids.add(id)
+  }
+  const title=localStorage.getItem(dbKey+'-title'),named=localStorage.getItem(dbKey+'-named')==='yes'
+  const used=[...books].filter(([,b])=>b.ids.size)
+  if(title&&(named||used.length===1&&!title.endsWith(' · 综合重练')))for(const [sub,b] of used){
+   b.title=(used.length===1?title:sub+' · '+title).slice(0,60)
+   b.named=named
+  }
+ }
+ bookSub=books.has(saved?.active)?saved.active:subs.find(s=>books.get(s).ids.size)||subs[0]
  persist()
 }
-let namedByUser=localStorage.getItem(dbKey+'-named')==='yes'
 function persist(){
- if(!selected.size){namedByUser=false;title='我的重练册'}
- else if(!namedByUser){
-  const picked=all.filter(q=>selected.has(q.id)),subs=[...new Set(picked.map(q=>q.p.subject))]
-  if(subs.length>1)title=(subs.length===6&&core.every(s=>subs.includes(s))?'六科':'跨科')+' · 综合重练'
-  else if(title==='我的重练册'||title.endsWith(' · 综合重练'))title=subs[0]+' · 专项重练'
+ // 新版可能先在空目录启动，等原档案复制过来再保存分科选题。
+ if(!state.papers.length&&!state.archived.length)return
+ const rows=[]
+ for(const [sub,b] of books){
+  if(b.ids.size)rows.push([sub,{...b,ids:[...b.ids]}])
+  else books.set(sub,freshBook(sub))
  }
- localStorage.setItem(dbKey,JSON.stringify([...selected]))
- localStorage.setItem(dbKey+'-title',title)
- localStorage.setItem(dbKey+'-named',namedByUser?'yes':'no')
+ localStorage.setItem(booksKey,JSON.stringify({active:bookSub,books:rows}))
+}
+function pickQuestion(id,checked){
+ const sub=questionById.get(id).p.subject,b=books.get(sub)
+ if(checked??!b.ids.has(id)){
+  if(b.ids.size&&!b.named)b.title=freshBook(sub).title
+  b.ids.add(id);bookSub=sub
+ }
+ else b.ids.delete(id)
+ persist()
+}
+function bookCount(){
+ const b=books.get(scope())
+ if(b)return b.ids.size?b.ids.size+'题':''
+ const n=[...books.values()].filter(b=>b.ids.size).length
+ return n?n+'科':''
+}
+function bookLabel(){
+ const count=bookCount()
+ return '组卷台'+(count?'（'+count+'）':'')
 }
 function drawNavigation(){
+ const count=bookCount()
  $('#top').innerHTML=`<a class="logo" href="${demo?'/?demo=1':'/'}"><svg viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#126853"/><path d="M11 11l16-3 3 21-16 3z" fill="#f6cc78"/><rect x="9" y="10" width="19" height="21" rx="2" fill="white"/><path d="M13 16h11m-11 5h7m-7 5h4" stroke="#176552" stroke-width="2"/></svg>拾卷</a>
- <nav>${[['home','试卷库'],['bank','题库'],['wrong','错题本'],['insight','学情分析'],['book','组卷台']].map(([a,t])=>btn('nav',t+(a==='book'&&selected.size?` <b>${selected.size}</b>`:''),current===a||a==='home'&&current==='review'?'active':'',a)).join('')}</nav>
+ <nav>${[['home','试卷库'],['bank','题库'],['wrong','错题本'],['insight','学情分析'],['book','组卷台']].map(([a,t])=>btn('nav',t+(a==='book'&&count?` <b>${count}</b>`:''),current===a||a==='home'&&current==='review'?'active':'',a)).join('')}</nav>
  <div class="actions">${btn('help','使用说明','link')}${btn('backup',icon('save')+' 备份','small')}</div>`
 }
 function guard(){return !dirty||confirm('本题有未保存的修改，确定放弃吗？')}
 function go(view,extra={}){
  if(!guard())return
+ if(view==='book'&&books.has(extra.sub)){bookSub=extra.sub;persist()}
  modal.close();dirty=false;drawing='';current=view;filters=extra;limit=40;render();scrollTo(0,0)
 }
 function render(){
@@ -127,8 +172,8 @@ function home(){
  const next=qs.filter(needs)
  const example=next.find(q=>q.tags.length)
  const phrase=example?`${example.p.subject} ${example.tags[0]} 待复做错题`:(homeSub||'全部')+'错题'
- return `<section class="hero"><article><div class="over">高考备考　/　语数英 · 物化生</div><h1>${homeSub?esc(homeSub)+'复习':all.length?'从失分的那一步，重新练起。':'六科试卷，放在一起复习。'}</h1>
- <p>${next.length?'还有 '+next.length+' 道失分题待独立复做。选出原题，或换一组新题试试。':'按考点找回原题，把散在不同卷子里的错题印成一本练习册。'}</p>
+ return `<section class="hero"><article><div class="over">高考备考　/　语数英 · 物化生</div><h1>${homeSub?esc(homeSub)+'复习':all.length?'从失分的那一步，重新练起。':'六科试卷，分科练习。'}</h1>
+ <p>${next.length?'还有 '+next.length+' 道失分题待独立复做。选出原题，或换一组新题试试。':'按考点找回不同卷子里的错题，每科单独整理成册。'}</p>
  <div class="row">${btn('upload',icon('plus')+' 导入试卷','gold')}${btn('practice','生成专项练习','outline')}${next.length?btn('todo','复做错题 '+icon('right'),'outline'):!demo?btn('demo','试用示例卷','outline'):''}</div></article>${art()}</section>
  ${subjectBar()}
  <div class="grid"><section class="card"><div class="bar"><h2>${esc(homeSub||'我的试卷')} <small>${papers.length} 份 · ${qs.length} 题</small></h2><div class="row">${select('homeSub',[['','全部学科'],...subjects()],homeSub,'aria-label="试卷学科"')}${btn('manual','手动录入','small')}</div></div>
@@ -163,8 +208,8 @@ function practice(topic='',subject=scope()){
  ${fld('学科',select('subject',[['','请选择学科'],...core],sub,'required'))}
  <div id="options"></div>
  <div id="practiceTotal" hidden>${fld('总题数',input('count',5,'number','min=1 max=100 required'))}<p id="tip" class="sub"></p></div>
- ${selected.size?fld('生成后',select('placement',[['append','追加到组卷台，保留已选 '+selected.size+' 题'],['replace','另组一本，仅使用本次新题']],current==='book'?'append':'replace')):''}
- <p class="sub">新练习在本机生成，附参考答案与解析，单独存入试卷库。已保存的试卷和成绩不变。</p>
+ <div id="placement" hidden></div>
+ <p class="sub">新题附答案与解析，会单独存入本机试卷库。生成后只更新所选学科的练习册。</p>
  <button class="primary" disabled>生成并查看练习册</button></form>`)
  practiceOptions(sub,topic)
 }
@@ -173,6 +218,9 @@ function practiceOptions(sub,topic=''){
  const list=Object.keys(p?.practice||{})
  const selected=list.includes(topic)?[topic]:[]
  const unmatched=topic&&!selected.length
+ const count=books.get(sub)?.ids.size||0
+ $('#placement').hidden=!count
+ $('#placement').innerHTML=count?fld('生成后',select('placement',[['append','追加到'+sub+'练习册，保留已选 '+count+' 题'],['replace','替换'+sub+'选题，只用本次新题']],'append')):''
  panel.innerHTML=p?`<p class="mb">选择一个或多个专题 <small>· 多选时均衡分配题量</small></p>
  ${unmatched?`<div class="banner warn">暂时没有「${esc(topic)}」的离线新题。可换个专题，或回原题用解题助手出变式。</div>`:''}
  <div class="topic-list">${list.map(t=>`<label><input type="checkbox" name="topics" value="${esc(t)}" ${selected.includes(t)?'checked':''}><span>${esc(t)}</span></label>`).join('')}</div>
@@ -205,7 +253,7 @@ function review(){
  ${q.materials?.length?`<div class="row mt">共用材料 ${q.materials.map((m,i)=>btn('pg','第 '+m.page+' 页 · 第 '+(i+1)+' 段','small',m.page)).join('')} ${btn('unmaterial','移除本题末段材料','small')}</div>`:''}
  ${q.parts?.length?`<div class="row mt">已接续 ${q.parts.length} 段 ${btn('unpart','撤销末段','small')}</div>`:''}`:
  `<h2>题目预览</h2><p class="pre mt">${esc(q.text||'在右侧输入题干，保存后即可归档。')}</p>${qid?btn('redo','独立重做','mt picked',qid):''}`}</section>
- <section class="card"><div class="bar"><h2>${qid?'校对第 '+esc(q.number)+' 题':'添加题目'}</h2><div class="row">${qid?status(q)+btn('pick',selected.has(qid)?'移出组卷台':'加入组卷台','small',qid):''}</div></div>
+ <section class="card"><div class="bar"><h2>${qid?'校对第 '+esc(q.number)+' 题':'添加题目'}</h2><div class="row">${qid?status(q)+btn('pick',(books.get(p.subject).ids.has(qid)?'移出':'加入')+esc(p.subject)+'练习册','small',qid):''}</div></div>
  <form class="stack" id="edit">
  <div class="three tight">${fld('原题号',input('number',q.number,'text','required'))+fld('题型',select('kind',kinds,q.kind))+fld('难度',select('difficulty',[[1,'1 · 基础'],[2,'2 · 较易'],[3,'3 · 中等'],[4,'4 · 较难'],[5,'5 · 压轴']],q.difficulty))}</div>
  ${fld('知识点 · 可用逗号分隔多个标签',input('tags',q.tags.join('，'),'text','placeholder="选择下方推荐考点或手动输入"'))}
@@ -329,16 +377,17 @@ function phrase(){
 }
 function bank(){
  const bad=current==='wrong',f=filters,qs=filterQs(),papers=state.papers.filter(p=>!f.sub||p.subject===f.sub),tags=[...new Set(all.filter(q=>!f.sub||q.p.subject===f.sub).flatMap(q=>q.tags.length?q.tags:['未标知识点']))]
- return head(bad?'错题本':'全部题目',bad?'包含部分失分，独立复做成功后仍保留初次记录。':'按试卷、题型或知识点检索，每一道题都保留出处。',btn('practice','生成专项练习')+btn('nav','组卷台（'+selected.size+'）','primary','book'))+
+ const multi=qs.some(q=>q.p.subject!==qs[0].p.subject)
+ return head(bad?'错题本':'全部题目',bad?'包含部分失分，独立复做成功后仍保留初次记录。':'按试卷、题型或知识点检索，每一道题都保留出处。',btn('practice','生成专项练习')+btn('nav',bookLabel(),'primary','book'))+
  `<form class="card mb" id="filter"><div class="row mb">${input('search',f.search,'search','class="grow" placeholder="题干、卷名、错因或考点"')+select('sub',[['','全部学科'],...subjects()],f.sub)+select('kind',[['','全部题型'],...kinds],f.kind)+select('tag',[['','全部知识点'],...tags],f.tag)}</div>
  <div class="row">${select('paper',[['','全部试卷'],...papers.map(p=>[p.id,p.subject+' · '+p.title])],f.paper,'style="max-width:220px"')+select('status',[['','全部状态'],...(bad?[['todo','待独立复做'],['again','已独立做对'],['repeat','曾反复失分或用提示']]:[['pending','未批'],['bad','失分题'],['good','满分题']])],f.status)}
  起始日期 ${input('start',f.start,'date')}<button class="primary push">查询</button>${btn('clearfilter','重置','link')}</div></form>
- <div class="card"><div class="bar"><h2>共 ${qs.length} 题</h2><div class="row">${btn('selectall','全部加入','small')+btn('make','用结果组卷','small primary')}</div></div>
+ <div class="card"><div class="bar"><div><h2>共 ${qs.length} 题</h2>${multi?'<small>勾选的题会分别加入各科练习册。要替换某科选题，请先筛选学科。</small>':''}</div><div class="row">${btn('selectall',multi?'按科全部加入':'全部加入','small')+(multi?'':btn('make','用结果组卷','small primary'))}</div></div>
  ${qs.slice(0,limit).map(q=>qrow(q)).join('')||empty('book','没有匹配的题目','核对知识点和日期，并确认已填写实际得分。',btn('nav','查看试卷库','picked','home'))}
  ${qs.length>limit?btn('more','查看更多','mt'):''}</div>`
 }
 function qrow(q,bookmode=false,i=0){
- return `<div class="qrow line" data-subject="${esc(q.p.subject)}">${bookmode?`<b>${i+1}.</b>`:`<input type="checkbox" aria-label="选入第${esc(q.number)}题" data-check="${q.id}" ${selected.has(q.id)?'checked':''}>`}
+ return `<div class="qrow line" data-subject="${esc(q.p.subject)}">${bookmode?`<b>${i+1}.</b>`:`<input type="checkbox" aria-label="选入${esc(q.p.subject)}第${esc(q.number)}题" data-check="${q.id}" ${books.get(q.p.subject).ids.has(q.id)?'checked':''}>`}
  <article><div class="row">${status(q)}<small>${esc(q.p.subject)} · ${q.kind} · 难度 ${q.difficulty}　${esc(q.p.title)} · ${q.page?'第 '+q.page+' 页 · ':''}第 ${esc(q.number)} 题</small>
  ${last(q)?`<span class="stamp gray">${esc(last(q))}</span>`:''}</div>
  ${bookmode||!q.text?bodyQ(q):`<p class="qtext">${esc(q.text)}</p>`}
@@ -407,36 +456,40 @@ function insight(){
  <div class="scroll"><table><thead><tr><th>考点</th><th>失分题 / 已批</th><th>失分值</th><th>失分率</th><th>最近三卷失分题</th><th>复做遇阻</th><th>新题失分题</th><th></th></tr></thead>
  <tbody>${rows.map(r=>`<tr><td>${esc(r.t)}</td><td>${ratio(r.items)}</td><td>${r.loss}</td><td>${r.rate}%<div class="meter"><i style="width:${r.rate}%"></i></div></td><td>${ratio(r.r)}</td><td>${r.rep.length}</td><td>${ratio(r.fresh)}</td><td>${r.b.length?btn('weak','重练','small',r.t):'—'}</td></tr>`).join('')}</tbody></table></div></div>`)
 }
-function bySubject(subject){
- const i=core.indexOf(subject)
- return i===-1?core.length:i
-}
 function ordered(){
- return all.filter(q=>selected.has(q.id)).sort((a,b)=>bySubject(a.p.subject)-bySubject(b.p.subject)||(a.p.subject<b.p.subject?-1:a.p.subject>b.p.subject?1:0)||kinds.indexOf(a.kind)-kinds.indexOf(b.kind)||a.difficulty-b.difficulty)
+ return [...books.get(bookSub).ids].map(id=>questionById.get(id))
+  .filter(q=>q?.p.subject===bookSub)
+  .sort((a,b)=>kinds.indexOf(a.kind)-kinds.indexOf(b.kind)||a.difficulty-b.difficulty)
 }
 function book(){
- const qs=ordered(),missing=qs.filter(q=>!q.solution).length
- return head('组卷台','按学科分组，每科先客观题后主观题，同题型由易到难。',btn('nav','继续选题','','bank')+btn('practice','生成新题','picked'))+
- (!qs.length?`<section class="card">${empty('book','还没有选题','从错题本勾选题目，或选择学科和专题生成新练习。',btn('nav','从错题本选题','primary','wrong'))}</section>`:
- `<div class="grid"><section class="card"><div class="bar"><h2>练习预览 · ${qs.length} 题</h2><div class="row">${btn('dedup','同题去重','small')+btn('clearbook','清空','link small')}</div></div>
- ${qs.map((q,i)=>(q.kind!==qs[i-1]?.kind||q.p.subject!==qs[i-1]?.p.subject?`<h3 class="steps">${esc(q.p.subject)} · ${q.kind}</h3>`:'')+qrow(q,true,i)).join('')}</section>
- <aside class="card sticky"><form id="export" class="stack"><h2>A4 打印设置</h2>
- ${fld('练习册名称',input('title',title,'text','required maxlength=60'))}
- ${tick('answers','卷末附答案与分步解析')+tick('sources','保留原卷与题号出处')+tick('text','优先用可编辑文字代替原图',false)}
+ const b=books.get(bookSub),qs=ordered(),missing=qs.filter(q=>!q.solution).length
+ const tabs=`<div class="subjects book-tabs" role="group" aria-label="切换学科练习册">${subjects().map((sub,i)=>
+  `<button type="button" data-act="bookSub" data-val="${esc(sub)}" class="subject s${i}" aria-pressed="${sub===bookSub}"><span><strong>${esc(sub)}</strong><small>${books.get(sub).ids.size} 题</small></span></button>`
+ ).join('')}</div>`
+ return head('分科组卷台','每科单独选题、命名和导出。切换学科会保留其他科的练习。',btn('nav','继续选题','','bank')+(profile(bookSub)?btn('practice','生成新题','picked'):''))+tabs+
+ (!qs.length?`<section class="card">${empty('book',esc(bookSub)+'练习册还没有题','从这科的题库或错题本里选题，选好后可以下载 PDF 或 Word。',btn('nav','从错题本选题','primary','wrong'))}</section>`:
+ `<div class="grid"><section class="card"><div class="bar"><h2>${esc(bookSub)}练习 · ${qs.length} 题</h2><div class="row">${btn('dedup','同题去重','small')+btn('clearbook','清空本学科','link small')}</div></div>
+ ${qs.map((q,i)=>(q.kind!==qs[i-1]?.kind?`<h3 class="steps">${q.kind}</h3>`:'')+qrow(q,true,i)).join('')}</section>
+ <aside class="card sticky"><form id="export" class="stack"><h2>${esc(bookSub)} · A4 打印设置</h2>
+ ${fld('练习册名称',input('title',b.title,'text','required maxlength=60'))}
+ ${tick('answers','卷末附答案与分步解析',b.answers)+tick('sources','保留原卷与题号出处',b.sources)+tick('text','优先用可编辑文字代替原图',b.text)}
  <p class="sub">默认保留原题截图。若有手写批注，请检查题面。文字模式可能丢失图形与公式，请先校对。</p>
  ${missing?`<p class="banner warn">${missing} 题缺少解析。可在原题中补录，或用解题助手生成后核对。</p>`:''}
- <p class="sub">按题型自动留白，可在原题里按厘米修改。下载 PDF 后可核对实际分页。</p>
+ <p class="sub">只导出当前学科。先客观题后主观题，同题型由易到难。留白可在原题里按厘米修改。</p>
  <div class="row"><button class="primary" value="pdf">${icon('save')} 下载 PDF</button><button value="docx">下载 Word</button></div></form></aside></div>`)
 }
 function setBook(qs,t,append=false){
  if(!qs.length)return toast('暂无符合条件的题目')
- if(append&&selected.size){
-  qs.forEach(q=>selected.add(q.id))
-  if(!namedByUser)title='我的重练册'
- }else{
-  selected=new Set(qs.map(q=>q.id));title=t;namedByUser=false
- }
- persist();go('book')
+ const sub=questionById.get(qs[0].id).p.subject
+ if(qs.some(q=>questionById.get(q.id).p.subject!==sub))return toast('请先选择一个学科，再用结果组卷。')
+ const b=books.get(sub)
+ if(!append||!b.ids.size){
+  b.ids.clear()
+  b.title=(t.startsWith(sub)?t:sub+' · '+t).slice(0,60)
+  b.named=false
+ }else if(!b.named)b.title=freshBook(sub).title
+ qs.forEach(q=>b.ids.add(q.id))
+ go('book',{sub})
 }
 function dedup(){
  const seen=new Set();let remove=[]
@@ -447,13 +500,13 @@ function dedup(){
  }
  if(!remove.length)return toast('没有发现相同题干')
  if(confirm('以下题目可能与前题重复，请先核对公式和图片。仅移出组卷台，保留全部档案。\n'+remove.map(q=>q.p.title+' 第 '+q.number+' 题').join('\n'))){
-  remove.forEach(q=>selected.delete(q.id));persist();render()
+  remove.forEach(q=>books.get(bookSub).ids.delete(q.id));persist();render()
  }
 }
 function help(){
  popup('拾卷使用说明',`<div class="stack"><h3>1　导入空白卷，另存作答材料</h3><p>优先用文字版 PDF。照片需正对纸面，尽量裁掉桌面。答题卡、参考答案和教师批改作为附件随卷保存。</p>
  <h3>2　校对后集中登分</h3><p>先看题号和框。少题点「框新题」，跨页点「接续题框」。检查分值、题型、难度和知识点。整卷登分时可用 Tab 跳题。</p>
- <h3>3　按失分选题</h3><p>在首页输入“最近三周物理电场错题”，或在错题本按知识点筛选。组卷台可以输出 A4 文件。每道题的留白在原题中调整。</p>
+ <h3>3　分科组卷</h3><p>在首页输入“最近三周物理电场错题”，或在错题本按考点筛选。每科都有自己的练习册，可选多个专题。组卷台顶部切换学科，分别下载 PDF 或 Word。</p>
  <h3>4　重练与补弱</h3><p>用纸笔作答，再点「复做」核对解析并记录结果。首次得分和复做分开。分析页先看各科，再点进学科明细，查看失分和待复做的考点。</p>
  <h3>5　题目与隐私</h3><p>六科都能选一个或多个专题离线练习。可从<a href="https://www.jyeoo.com/" target="_blank" rel="noreferrer">菁优网挑选真题 ↗</a>后自行导入。AI 需自行配置或复制提示词，发送前请去掉姓名和考号。</p>
  <p class="banner">本地数据保存在程序目录下的 data 文件夹。定期点「备份」，用法及恢复步骤见文件夹中的使用说明。演示数据独立保存。</p>
@@ -490,8 +543,9 @@ async function click(a,v,b){
  case 'nav':{
   const sub=scope()
   if(v==='insight')insSub=sub
-  go(v,(v==='bank'||v==='wrong')&&sub?{sub}:{})
+  go(v,['bank','wrong','book'].includes(v)&&sub?{sub}:{})
   break}
+ case 'bookSub':go('book',{sub:v});break
  case 'subject':homeSub=homeSub===v?'':v;render();break
  case 'subjectHome':homeSub=v;go('home');break
  case 'analyze':insSub=v;go('insight');break
@@ -544,11 +598,22 @@ async function click(a,v,b){
  case 'undo':{const q=all.find(q=>q.id===v);await act({op:a,qid:v},q.p);draft=null;render();redo(v);break}
  case 'tag':go('bank',{tag:v,sub:b.closest('.qrow').dataset.subject});break
  case 'weak':go('wrong',{sub:$('[name=insSub]').value,tag:v});break
- case 'pick':if(selected.has(v))selected.delete(v);else selected.add(v);persist();render();break
- case 'selectall':filterQs().forEach(q=>selected.add(q.id));persist();render();toast('已加入组卷台');break
+ case 'pick':pickQuestion(v);render();break
+ case 'selectall':{
+  const qs=filterQs(),subs=new Set(qs.map(q=>q.p.subject))
+  if(!qs.length)return toast('暂无符合条件的题目')
+  for(const sub of subs){
+   const b=books.get(sub)
+   if(!b.named)b.title=freshBook(sub).title
+  }
+  for(const q of qs)books.get(q.p.subject).ids.add(q.id)
+  if(!subs.has(bookSub))bookSub=qs[0].p.subject
+  persist();render()
+  toast(subs.size===1?'已加入'+bookSub+'练习册':'已分别加入 '+subs.size+' 科练习册')
+  break}
  case 'addpaper':if(!paper().questions.length)return toast('请先录入题目');if(!guard())return;dirty=false;setBook(paper().questions,paper().title,true);break
- case 'make':setBook(filterQs(),(filters.tag||filters.search||filters.sub||'我的')+' · '+(current==='wrong'?'错题重练':'专题练习'));break
- case 'clearbook':if(confirm('清空本次选择？题库记录会保留。')){selected.clear();persist();render()}break
+ case 'make':setBook(filterQs(),[filters.tag||filters.search,current==='wrong'?'错题重练':'专题练习'].filter(Boolean).join(' · '));break
+ case 'clearbook':if(confirm('清空'+bookSub+'练习册的选题？其他学科和题库记录都会保留。')){books.get(bookSub).ids.clear();persist();render()}break
  case 'dedup':dedup();break
  case 'clearfilter':go(current);break
  case 'more':limit+=40;render();break
@@ -606,7 +671,7 @@ async function submit(e){
  case 'scores':await act({op:'scores',scores:values});draft=null;modal.close();render();toast('得分已更新');break
  case 'redo':{const q=all.find(q=>q.id===values.qid)
   await act({op:'retry',...values},q.p);draft=null;modal.close();render();toast('已记录本次复做');break}
- case 'export':await busy('正在排版练习册…',()=>api('export',{...values,ids:ordered().map(q=>q.id),format:e.submitter.value},true));break
+ case 'export':await busy('正在排版'+bookSub+'练习册…',()=>api('export',{...values,subject:bookSub,ids:ordered().map(q=>q.id),format:e.submitter.value},true));break
  }
 }
 document.addEventListener('click',e=>{
@@ -626,7 +691,7 @@ document.addEventListener('input',e=>{
   }
  }
  if(t.closest('#edit')){draft[t.name]=t.name==='tags'?t.value.split(/[,，、;\s；]+/):t.value;dirty=true}
- if(t.closest('#export')&&t.name==='title'){title=t.value;namedByUser=true;persist()}
+ if(t.closest('#export')&&t.name==='title'){const b=books.get(bookSub);b.title=t.value;b.named=true;persist()}
 })
 document.addEventListener('change',e=>{
  const t=e.target
@@ -648,7 +713,8 @@ document.addEventListener('change',e=>{
  if(t.name==='pg'){pg=+t.value;render()}
  if(t.name==='homeSub'){homeSub=t.value;render()}
  if(t.name==='insSub'){insSub=t.value;render()}
- if(t.dataset.check){if(t.checked)selected.add(t.dataset.check);else selected.delete(t.dataset.check);persist();drawNavigation();const b=$('#main [data-act=nav][data-val=book]');if(b)b.textContent='组卷台（'+selected.size+'）'}
+ if(t.closest('#export')&&t.type==='checkbox'){books.get(bookSub)[t.name]=t.checked;persist()}
+ if(t.dataset.check){pickQuestion(t.dataset.check,t.checked);drawNavigation();const b=$('#main [data-act=nav][data-val=book]');if(b)b.textContent=bookLabel()}
  if(t.closest('#filter')&&t.type!=='search'){filters=formData('#filter');if(t.name==='sub'){filters.tag='';filters.paper=''}limit=40;render()}
 })
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}})

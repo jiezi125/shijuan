@@ -1,4 +1,4 @@
-"""A4 practice sheets. The caller supplies questions in the desired print order."""
+"""A4 practice sheets for one subject, ordered by question type and difficulty."""
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
@@ -7,7 +7,7 @@ from xml.sax.saxutils import escape
 import os
 import re
 
-from school import SPACE
+from school import SPACE, single_subject, sort_key
 from PIL import Image
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -57,22 +57,19 @@ def _image(q, mode):
     return str(path), factor * w, factor * h
 
 
-def _blocks(items, title, opts):
+def _blocks(items, title, opts, subject):
     """Yield related rows together so each renderer can keep short questions intact."""
     kinds = [_clean(q.get('kind')) or '其他' for q in items]
-    subjects = [_clean(q.get('subject')) for q in items]
-    groups = list(zip(subjects, kinds))
-    counts = Counter(groups)
+    counts = Counter(kinds)
     intro = [('title', title), ('summary', f'共 {len(items)} 题      姓名 _______________      日期 _______________')]
     section = 0
     for i, (q, kind) in enumerate(zip(items, kinds), 1):
         block = intro.copy() if i == 1 else []
-        subject, _ = groups[i - 1]
-        if i == 1 or groups[i - 1] != groups[i - 2]:
+        if i == 1 or kind != kinds[i - 2]:
             section += 1
             label = '一二三四五六七八九'[section - 1] if section <= 9 else str(section)
             prefix = subject + '  ' if subject else ''
-            block.append(('heading', f'{label}、{prefix}{kind}  （{counts[subject, kind]} 题）'))
+            block.append(('heading', f'{label}、{prefix}{kind}  （{counts[kind]} 题）'))
         block.append(('number', f'第 {i} 题'))
         if opts.get('sources', True):
             source = [_clean(q.get('paper'))]
@@ -97,8 +94,8 @@ def _blocks(items, title, opts):
         for i, q in enumerate(items, 1):
             block = [('new', None), ('title', '参考答案与解析')] if i == 1 else []
             label = f'第 {i} 题'
-            if subjects[i-1]:
-                label += '    ' + subjects[i-1]
+            if subject:
+                label += '    ' + subject
             block.append(('number', label))
             block.append(('answer', '答案    ' + (_clean(q.get('answer')) or '待补')))
             block.append(('step', '解析    ' + (_clean(q.get('solution')) or '待补')))
@@ -145,7 +142,12 @@ def _pdf_text(text, bold):
         markup.append('<br/>' if ch == '\n' else '&#160;' if ch == ' ' else escape(ch))
     if fallback:
         markup.append('</font>')
-    return ''.join(markup)
+    result = ''.join(markup)
+    # English paragraphs need ordinary break opportunities between words.
+    # Preserve runs of spaces used to align options and section labels.
+    if not re.search(r'[\u3400-\u9fff]', text):
+        result = re.sub(r'(?<!&#160;)&#160;(?!&#160;)', ' ', result)
+    return result
 
 
 def _pdf(blocks, title, dest):
@@ -267,13 +269,13 @@ def _docx(blocks, title, dest):
 
 
 def build(items, title, dest, options=None):
-    """Write one editable Word document or print-ready PDF, preserving original order."""
+    """Write a single-subject Word document or PDF, keeping ties in selection order."""
     items = list(items)
-    if not items:
-        raise ValueError('请先加入题目')
+    subject = single_subject(_clean(q.get('subject')) for q in items)
+    items.sort(key=sort_key)
     dest = Path(dest)
     title = ' '.join(_clean(title).split()) or '我的错题本'
-    blocks = _blocks(items, title, options or {})
+    blocks = _blocks(items, title, options or {}, subject)
     if dest.suffix.lower() == '.pdf':
         # ReportLab uses a process-global TrueType font registry.
         with _lock:

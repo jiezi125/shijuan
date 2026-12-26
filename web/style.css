@@ -39,6 +39,8 @@ dialog{border:1px solid var(--border);border-radius:20px;width:min(630px,94vw);m
 .subject strong{color:var(--hue);font-size:17px}.subject span+span{color:var(--muted);font-size:13px}
 .subject:hover,.subject[aria-pressed=true]{background:color-mix(in srgb,var(--hue) 6%,white);border-color:var(--hue)}
 .subject[aria-pressed=true]:after{content:'';height:3px;position:absolute;bottom:0;left:0;right:0;background:var(--hue)}
+.book-tabs .subject{padding-block:12px}.book-tabs .subject span{gap:4px;flex-wrap:wrap}.book-tabs strong{overflow-wrap:anywhere}
+.book-tabs .subject[aria-pressed=true] small{color:var(--hue);font-weight:600}
 .overview .meter{margin:14px 0}.overview .meter i{background:#398776}.overview .card{height:100%}
 .topic-list{display:flex;flex-wrap:wrap;gap:9px;margin-bottom:14px}
 .topic-list label{position:relative;cursor:pointer}
