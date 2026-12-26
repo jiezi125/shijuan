@@ -7,6 +7,7 @@ from xml.sax.saxutils import escape
 import os
 import re
 
+from school import SPACE
 from PIL import Image
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -22,7 +23,6 @@ INK = '17282C'
 MUTED = '4A6066'
 MARGIN = 1.95 * cm
 WIDTH = A4[0] - 2 * MARGIN - 12
-SPACE = {'单选题': .55, '多选题': .8, '填空题': 1.35, '解答题': 8}
 STYLES = {
     # size, leading, color, bold, space before, space after
     'title': (20, 29, INK, True, 0, 7),
@@ -60,20 +60,26 @@ def _image(q, mode):
 def _blocks(items, title, opts):
     """Yield related rows together so each renderer can keep short questions intact."""
     kinds = [_clean(q.get('kind')) or '其他' for q in items]
-    counts = Counter(kinds)
+    subjects = [_clean(q.get('subject')) for q in items]
+    groups = list(zip(subjects, kinds))
+    counts = Counter(groups)
     intro = [('title', title), ('summary', f'共 {len(items)} 题      姓名 _______________      日期 _______________')]
     section = 0
     for i, (q, kind) in enumerate(zip(items, kinds), 1):
         block = intro.copy() if i == 1 else []
-        if i == 1 or kind != kinds[i - 2]:
+        subject, _ = groups[i - 1]
+        if i == 1 or groups[i - 1] != groups[i - 2]:
             section += 1
             label = '一二三四五六七八九'[section - 1] if section <= 9 else str(section)
-            block.append(('heading', f'{label}、{kind}  （{counts[kind]} 题）'))
+            prefix = subject + '  ' if subject else ''
+            block.append(('heading', f'{label}、{prefix}{kind}  （{counts[subject, kind]} 题）'))
         block.append(('number', f'第 {i} 题'))
         if opts.get('sources', True):
             source = [_clean(q.get('paper'))]
             if q.get('page'):
                 pages = [q['page'], *(part['page'] for part in q.get('parts', []) if part.get('page'))]
+                if q.get('materials'):
+                    source.append('材料第 ' + '、'.join(dict.fromkeys(str(m['page']) for m in q['materials'])) + ' 页')
                 source.append('第 ' + '、'.join(dict.fromkeys(map(_clean, pages))) + ' 页')
             if q.get('number'):
                 source.append(f'原题 {_clean(q["number"])}')
@@ -90,7 +96,10 @@ def _blocks(items, title, opts):
     if opts.get('answers', True):
         for i, q in enumerate(items, 1):
             block = [('new', None), ('title', '参考答案与解析')] if i == 1 else []
-            block.append(('number', f'第 {i} 题'))
+            label = f'第 {i} 题'
+            if subjects[i-1]:
+                label += '    ' + subjects[i-1]
+            block.append(('number', label))
             block.append(('answer', '答案    ' + (_clean(q.get('answer')) or '待补')))
             block.append(('step', '解析    ' + (_clean(q.get('solution')) or '待补')))
             tags = q.get('tags') or []
@@ -176,7 +185,7 @@ def _pdf(blocks, title, dest):
             else:
                 size, leading, color, bold, before, after = STYLES[key]
                 style = ParagraphStyle(key, fontName='ShijuanBold' if bold else 'Shijuan',
-                                       fontSize=size, leading=leading, wordWrap='CJK',
+                                       fontSize=size, leading=leading, wordWrap='CJK' if re.search(r'[\u3400-\u9fff]',val) else None,
                                        textColor=colors.HexColor('#' + color),
                                        spaceBefore=before, spaceAfter=after)
                 rows.append(Paragraph(_pdf_text(val, bold), style))
@@ -194,6 +203,8 @@ def _docx(blocks, title, dest):
     doc = Document()
     doc.core_properties.title = title
     doc.core_properties.author = '拾卷'
+    for border in doc.styles['Title'].element.xpath('./w:pPr/w:pBdr/w:bottom'):
+        border.set(qn('w:val'), 'nil')
     section = doc.sections[0]
     section.page_width, section.page_height = map(Pt, A4)
     section.left_margin = section.right_margin = Pt(MARGIN + 6)
@@ -245,6 +256,9 @@ def _docx(blocks, title, dest):
                 p.add_run().add_picture(path, width=Pt(w), height=Pt(h))
             else:
                 size, leading, color, bold, before, after = STYLES[key]
+                if key in ('answer', 'step', 'note'):
+                    after = 1
+                    leading -= 1
                 fmt.space_before = Pt(before)
                 fmt.space_after = Pt(after)
                 fmt.line_spacing = Pt(leading)

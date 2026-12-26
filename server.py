@@ -6,7 +6,9 @@ from urllib.parse import quote
 sys.path.insert(0,str(Path(__file__).resolve().parent/'vendor'))
 from aiohttp import web
 from library_db import Library, BASE, ROOT, KINDS, safe, uid, question, crop
-import tutor
+import tutor, school, practice
+
+DATABASES = web.AppKey('databases',dict)
 
 def disposition(name):
     return "attachment; filename*=UTF-8''"+quote(name)
@@ -30,9 +32,9 @@ async def local_only(req,handler):
 
 def lib(req):
     demo = req.query.get('demo')=='1'
-    if demo not in req.app['db']:
-        req.app['db'][demo] = Library(demo)
-    return req.app['db'][demo]
+    if demo not in req.app[DATABASES]:
+        req.app[DATABASES][demo] = Library(demo)
+    return req.app[DATABASES][demo]
 
 async def index(req):
     return web.FileResponse(BASE/'web'/(req.match_info.get('file') or 'index.html'))
@@ -42,7 +44,8 @@ async def state(req):
     items = db.all(True)
     return web.json_response(dict(papers=[p for p in items if not p['deleted']],
          archived=[{k:p[k] for k in ('id','subject','title','date','version')} for p in items if p['deleted']],
-         today=date.today().isoformat(), demo=db.demo, ai=tutor.configured()))
+         today=date.today().isoformat(), demo=db.demo, ai=tutor.configured(),
+         catalog=school.catalog(), kinds=KINDS, spaces=school.SPACE, curves=practice.CONICS))
 
 def find(p,qid):
     q = next((q for q in p['questions'] if q['id']==qid),None)
@@ -75,10 +78,10 @@ def read_key(p):
     if not s: raise ValueError('未提取到文字，请确认已附文字版参考答案 PDF。扫描版可手动填写。')
     return s[:300000]
 
-def dataflow(paths,root,ocr):
+def dataflow(paths,root,ocr,subject):
     import ingest
     with pdf_lock:
-        return ingest.extract(paths,root,ocr=ocr)
+        return ingest.extract(paths,root,ocr=ocr,subject=subject)
 
 async def upload(req):
     db = lib(req)
@@ -114,7 +117,7 @@ async def upload(req):
         if not files: raise ValueError('请选择文件')
         if not adding:
             if not paths: raise ValueError('请选择原卷')
-            res = await asyncio.to_thread(dataflow,paths,root,data.get('ocr')=='1')
+            res = await asyncio.to_thread(dataflow,paths,root,data.get('ocr')=='1',subject)
             p['pages'] = res['pages']
             if not p['pages']: raise ValueError('未找到可读取的页面，请检查文件')
             p['warnings'] = res.get('warnings',[])
@@ -135,9 +138,9 @@ def prepare(db,d):
     for i in dict.fromkeys(d['ids']):
         if i not in qs: raise ValueError('选中题目发生变化，请刷新')
         p,q = qs[i]
-        items.append(dict(q, paper=p['title'], subject=p['subject'], image=crop(p,q) or '',page=q.get('page',1)))
+        items.append(dict(q, paper=p['title'], subject=p['subject'], image=crop(p,q) or '',page=q.get('page')))
     if not items: raise ValueError('请先加入题目')
-    items.sort(key=lambda q:(KINDS.index(q['kind']),q['difficulty']))
+    items.sort(key=school.sort_key)
     return items
 
 async def download(req):
@@ -171,9 +174,20 @@ async def action(req):
     if op=='read_key':
         return web.json_response({'text':await asyncio.to_thread(read_key,db.get(d['id']))})
     elif op=='practice':
-        topic = d['topic'].strip() or '圆锥曲线'
-        data = tutor.practice(topic,int(d['count']),int(uid(),16))
-        p = db.add_set(data,topic+' · 专项练习')
+        subject = d.get('subject', '数学')
+        topics = d.get('topics') or [d.get('topic', '')]
+        if isinstance(topics, str):
+            topics = [topics]
+        count = d.get('count')
+        if isinstance(count, str) and count.isdecimal():
+            count = int(count)
+        data = practice.generate(subject, topics, count, int(uid(),16))
+        label = '、'.join(dict.fromkeys(t.strip() for t in topics))
+        p = db.add_set(data, subject+' · '+label+' · 专项练习', '专项练习', subject)
+    elif op=='suggest':
+        from curriculum import suggest
+        subject = db.get(d['id'])['subject']
+        return web.json_response({'tags':suggest(subject, str(d.get('text') or '')[:40000])})
     elif op=='manual':
         title = d['title'].strip()
         if not title: raise ValueError('请填写卷名')
@@ -205,7 +219,7 @@ async def action(req):
 
 def create():
     app = web.Application(middlewares=[local_only], client_max_size=180*1024*1024)
-    app['db'] = {}
+    app[DATABASES] = {}
     app.router.add_get('/',index)
     app.router.add_get('/{file:app.js|style.css|index.html}',index)
     app.router.add_get('/api/state',state)
@@ -215,7 +229,7 @@ def create():
     app.router.add_post('/api/export',download)
     app.router.add_post('/api/backup',download)
     async def close(app):
-        for db in app['db'].values(): db.db.close()
+        for db in app[DATABASES].values(): db.db.close()
     app.on_cleanup.append(close)
     return app
 

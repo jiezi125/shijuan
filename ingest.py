@@ -9,6 +9,8 @@ import unicodedata
 import pymupdf as fitz
 from PIL import Image, ImageOps
 
+from curriculum import suggest
+
 
 class Line(NamedTuple):
     x: float
@@ -31,54 +33,77 @@ def number(s):
     return (match[1] or match[2]) if match else None
 
 
-def heading(s):
+def heading(s, subject="数学"):
     s = re.sub(r"\s", "", normalized(s))
-    m = re.match(r"^(?:[一二三四五六七八九十]+[、.。:]?)?(单项?选择题|多项?选择题|多选题|单选题|选择题|填空题|解答题|证明题|计算题)", s)
-    if not m:
-        return None
-    if "选" in m[1]:
-        return "多选题" if "多" in m[1] or "多项符合" in s else "单选题"
-    return "填空题" if "填" in m[1] else "解答题"
-
-
-TOPICS = {
-    "圆锥曲线": "椭圆|双曲线|抛物线|圆锥曲线|离心率|准线|焦点|渐近线",
-    "椭圆": "椭圆", "双曲线": "双曲线", "抛物线": "抛物线",
-    "直线与圆": "圆心|半径|圆的方程|直线与圆|圆的切线",
-    "集合": "集合|子集|交集|并集|补集|∩|∪", "复数": "复数|虚部|实部|共轭",
-    "逻辑用语": "命题|必要条件|充分条件|充要条件|全称量词",
-    "导数": "导数|极值|切线方程|导函数|求导|[fg][′']\\(",
-    "函数": "函数|定义域|值域|单调|零点|奇偶性|对数|指数",
-    "三角函数": "三角函数|正弦|余弦|正切|sin|cos|tan",
-    "解三角形": "解三角形|正弦定理|余弦定理|三角形.*内角|△ABC",
-    "数列": "数列|公差|公比|通项|递推|前n项", "向量": "向量|数量积|夹角",
-    "立体几何": "棱锥|棱柱|二面角|平面与平面|空间向量|正方体|球体|圆柱|四面体|异面直线|圆锥(?!曲线)",
-    "概率统计": "概率|统计|随机|抽样|方差|分布列|正态分布|回归|频率|中位数|平均数",
-    "排列组合": "排列|组合|不同的排法|不同的选法", "二项式定理": "二项式|展开式",
-    "不等式": "不等式|恒成立|均值定理",
-}
-
-
-def classify(q):
-    s = re.sub(r"\s", "", q["text"])
-    q["tags"] = [k for k, pattern in TOPICS.items() if re.search(pattern, s, re.I)]
-    if not q["kind"]:
-        if re.search(r"多选|多项正确", s):
-            q["kind"] = "多选题"
-        elif re.search(r"[AＡ][.．、].*[BＢ][.．、]|[（(][）)]", s):
-            q["kind"] = "单选题"
-        elif re.search(r"_{2,}|＿{2,}", s):
-            q["kind"] = "填空题"
-        elif re.search("证明|求证|[（(]1[）)]|求|解答", s):
-            q["kind"] = "解答题"
-        else:
-            q["kind"] = "其他"
-    m = re.search(r"^[\d.、。第题]*(?:\(|【)(?:本题|本小题)?(?:满分)?([1-9]\d?)分", normalized(s))
+    s = re.sub(r"^(?:第[一二三四五六七八九十\d]+(?:部分|节)|\([一二三四五六七八九十]+\)|[一二三四五六七八九十]+)[、.。:]?", "", s)
+    if re.match(r"^(?:多项?选择题|多选题)", s):
+        return "多选题"
+    if re.match(r"^(?:单项?选择题|单选题|选择题)", s):
+        return "多选题" if "多项符合" in s else "单选题"
+    if subject in ("语文", "英语"):
+        titles = {
+            "阅读题": r"(?:现代文|文学类文本|信息类文本|古代诗文|文言文|古诗文|古诗词|古代诗歌)阅读|阅读理解|古代诗歌鉴赏|阅读(?:$|\()|readingcomprehension",
+            "默写题": "名篇名句默写|古诗文默写|默写题",
+            "写作题": r"(?:写作|作文|读后续写|书面表达|应用文写作|writing)(?=$|[（(【:：]|共|满分)",
+            "完形填空": "完[形型]填空|cloze",
+            "语法填空": "语法填空",
+            "翻译题": "翻译题|英汉互译",
+            "其他": "语言文字运用|语言运用|听力|语言知识运用",
+        }
+        for kind, pattern in titles.items():
+            if re.match(pattern, s, re.I):
+                return kind
+    m = re.match(r"(填空题|解答题|证明题|计算题|简答题|实验(?:探究)?题|非选择题|综合题)", s)
     if m:
-        q["max_score"] = int(m[1])
-    q["difficulty"] = min(5, {"单选题": 1, "解答题": 3}.get(q["kind"], 2)
-                            + int(len(s) > 85 or int(q["number"]) in (7, 8, 11, 14, 18, 19, 21, 22))
-                            + int(bool(re.search("证明|恒成立|是否存在|讨论", s))))
+        return {"证明题": "解答题", "实验探究题": "实验题", "非选择题": "其他", "综合题": "解答题"}.get(m[1], m[1])
+
+
+def classify(q, subject="数学"):
+    """题型以原卷分栏标题为先，阅读、非选择等大类再根据题干分辨。"""
+    s = re.sub(r"\s", "", normalized(q["text"]))
+    q["tags"] = suggest(subject, s)
+    section = q.get("kind")
+    if section in (None, "", "阅读题", "其他"):
+        kind = section or "其他"
+        if subject in ("语文", "英语") and re.search("写一篇|写一封|写一则|读后续写|续写两段|假[如定]你是|自拟标题|不少于800字", s):
+            kind = "写作题"
+        elif subject == "语文" and re.search("默写|补写出下列句子中的空缺部分", s):
+            kind = "默写题"
+        elif re.search(r"多选|多项正确|多项符合", s):
+            kind = "多选题"
+        elif re.search(r"A[.、].*B[.、]|\(\)|的一项是|选出.*一项", s):
+            kind = "单选题"
+        elif subject in ("语文", "英语") and re.search("翻译成|译成|翻译下列", s):
+            kind = "翻译题"
+        elif subject in ("物理", "化学", "生物") and re.search("实验|测定|探究|对照组|仪器", s):
+            kind = "实验题"
+        elif subject == "英语" and "语法填空" in q["tags"]:
+            kind = "语法填空"
+        elif subject == "英语" and "完形填空" in q["tags"]:
+            kind = "完形填空"
+        elif re.search(r"_{2,}", s):
+            kind = "填空题"
+        elif subject in ("物理", "化学") and re.search("求|计算", s):
+            kind = "计算题"
+        elif subject in ("语文", "英语") and any("阅读" in t or "鉴赏" in t for t in q["tags"]):
+            kind = "阅读题"
+        elif re.search("简述|简要|请分析|说明原因|回答下列", s) and kind != "阅读题":
+            kind = "简答题"
+        elif re.search(r"证明|求证|\(1\)|求|解答", s) and kind != "阅读题":
+            kind = "解答题"
+        q["kind"] = kind
+    m = re.search(r"^[\d.、。第题]*(?:\(|【)(?:本题|本小题)?(?:满分)?([1-9]\d?(?:\.\d+)?)分", s)
+    if not m:
+        first = re.sub(r"\s", "", normalized(q["text"].partition("\n")[0]))
+        suffix = r"[\(【]([1-9]\d?(?:\.\d+)?)分[\)】][。.]?$"
+        m = re.search(suffix, first)
+        if not m and "(1)" not in s:
+            m = re.search(suffix, s)
+    if m:
+        q["max_score"] = float(m[1])
+    base = {"单选题": 1, "解答题": 3, "计算题": 3, "实验题": 3, "写作题": 4}.get(q["kind"], 2)
+    q["difficulty"] = min(5, base + int(len(s) > (230 if subject == "英语" else 85))
+                          + int(bool(re.search("证明|恒成立|是否存在|讨论|设计实验|结合全文|推断", s))))
 
 
 @lru_cache(maxsize=1)
@@ -159,14 +184,37 @@ def reading_order(lines):
     return result
 
 
-def split_page(image, lines, page, questions, kind):
+def passage_start(text, subject):
+    """识别材料起点。单独的英文字母表示新篇章，A.、B. 等仍是选项。"""
+    if subject not in ("语文", "英语"):
+        return False
+    s = re.sub(r"\s", "", normalized(text))
+    return bool(re.match(r"^(?:阅读(?:下面|下列|以下|下文)|请阅读(?:下面|下列|以下)|根据下列材料)", s)
+                or (subject == "英语" and re.fullmatch(r"(?:Passage)?[A-D]", s, re.I)))
+
+
+def attach_context(q, shared, subject):
+    """分类使用小题原文，公共材料只影响考点，不干扰小题分值、选项和难度。"""
+    classify(q, subject)
+    if shared.get("label"):
+        q["tags"] = list(dict.fromkeys(suggest(subject, shared["label"]) + q["tags"]))
+    blocks = shared.get("blocks")
+    if not blocks:
+        return
+    q["text"] = "\n".join([*(b["text"] for b in blocks), q["text"]])
+    q["materials"] = [dict(page=b["page"], box=b["box"]) for b in blocks]
+
+
+def split_page(image, lines, page, questions, kind, subject="数学", shared=None):
+    if shared is None:
+        shared = {}
     # Keep the full column width so unrecognised formulae and figures survive.
     left = [l.x for l in lines if l.x < .3 and number(l.text)]
     right = [l.x for l in lines if .45 < l.x < .77 and number(l.text)]
     edges = [0, 1]
     if left and right:
         # Place the divider inside the gutter, clear of the right-hand headings.
-        section_x = [l.x for l in lines if .44 <= l.x < .7 and heading(l.text)]
+        section_x = [l.x for l in lines if .44 <= l.x < .7 and heading(l.text, subject)]
         divider = min(right + section_x) - min(.05, max(.01, min(left)/2))
         edges.insert(1, max(.4, min(.6, divider)))
     gray = image.convert("L")
@@ -181,19 +229,23 @@ def split_page(image, lines, page, questions, kind):
                 limit = min(limit, l.y - .005)
                 continue
             n = number(l.text) if l.x < a + .36*(b-a) else None
-            title = heading(l.text)
+            title = heading(l.text, subject)
+            if passage_start(l.text, subject):
+                title = "材料"
             compact = re.sub(r"\s", "", l.text)
             if page == 1 and not markers and re.match("^(?:考生)?(?:注意事项|须知|答题说明)", compact):
                 instructions = True
             if title:
                 instructions = False
-            elif instructions and any(heading(rest.text) for rest in column[i+1:]):
+            elif instructions and any(heading(rest.text, subject) for rest in column[i+1:]):
                 continue
             if n and re.search("答题前|答卷前|答题卡|考试结束|考生务必|填涂|准考证号|填写姓名", compact[:35]):
                 continue
             if n or title:
                 markers.append((i, n, title))
-        if questions and (not markers or markers[0][0] > 0):
+        if column and shared.get("pending") and (not markers or markers[0][0] > 0):
+            markers.insert(0, (0, None, "材料续页"))
+        elif questions and (not markers or markers[0][0] > 0):
             # Only attach a leading block when an option or a subquestion is visible.
             stop = markers[0][0] if markers else len(column)
             for j, l in enumerate(column[:stop]):
@@ -201,10 +253,24 @@ def split_page(image, lines, page, questions, kind):
                     markers.insert(0, (j, None, None))
                     break
         for k, (i, n, title) in enumerate(markers):
-            if title:
-                kind = title
-                continue
             end = markers[k+1][0] if k+1 < len(markers) else len(column)
+            if title and title not in ("材料", "材料续页"):
+                kind = title
+                shared.clear()
+                if subject in ("语文", "英语"):
+                    shared["section"] = column[i].text
+                    shared["label"] = column[i].text
+                if title not in ("阅读题", "语法填空", "完形填空") or end <= i + 1:
+                    continue
+            if title and title != "材料续页":
+                if title == "材料":
+                    # A new passage ends any implied or explicit question range.
+                    if kind not in ("完形填空", "语法填空", "写作题", "其他"):
+                        kind = "阅读题"
+                label = column[i].text
+                limits = re.search(r"(\d{1,2})\s*[-—~至～]\s*(\d{1,2})\s*(?:小?题)", normalized(label))
+                shared.update(label=shared.get("section", "") + label, blocks=[], pending=True,
+                              end=int(limits[2]) if limits else None)
             y = max(0, column[i].y-.006)
             bottom = min(limit, column[end].y-.005 if end < len(column) else 1)
             if bottom - y < .003:
@@ -216,18 +282,28 @@ def split_page(image, lines, page, questions, kind):
                 bottom = min(bottom, max(y+.003, y + ink[3]/gray.height + .009))
             text = "\n".join(l.text for l in column[i:end] if l.y < limit)
             block = dict(page=page, box=[a, y, b, bottom])
-            if n:
+            if title:
+                if text:
+                    shared.setdefault("blocks", []).append(dict(**block, text=text))
+            elif n:
+                if shared.get("end") and int(n) > shared["end"]:
+                    shared.clear()
+                    kind = None
+                shared["pending"] = False
                 questions.append(dict(**block, number=n, kind=kind, text=text,
                                       answer="", solution="", parts=[]))
+                if shared.get("label") or shared.get("blocks"):
+                    questions[-1]["_context"] = dict(shared)
             elif questions:
                 questions[-1]["parts"].append(block)
                 questions[-1]["text"] += "\n"+text
     return kind
 
 
-def extract(paths, out_dir, ocr=True):
+def extract(paths, out_dir, ocr=True, subject="数学"):
     pages, questions, warnings = [], [], []
     kind = None
+    shared = {}
     used_ocr = False
     for path in map(Path, paths):
         for image, lines in load(path):
@@ -246,15 +322,23 @@ def extract(paths, out_dir, ocr=True):
                 except Exception as e:
                     warnings.append(f"第 {p} 页离线识别失败（{type(e).__name__}），原页已保留。")
             old = len(questions)
-            kind = split_page(image, lines, p, questions, kind)
+            kind = split_page(image, lines, p, questions, kind, subject, shared)
             if len(questions) == old:
                 warnings.append(f"第 {p} 页未发现新题号，请核对续题或手动框选。")
+    has_parts = any(q["parts"] for q in questions)
+    has_material = any(q.get("_context", {}).get("blocks") for q in questions)
     for q in questions:
-        classify(q)
+        attach_context(q, q.pop("_context", {}), subject)
     if any(int(b["number"]) != int(a["number"])+1 for a,b in zip(questions, questions[1:])):
         warnings.append("题号有跳号或重复，请对照原卷补题或修正题号。")
-    if any(q["parts"] for q in questions):
+    if has_parts:
         warnings.append("已合并疑似跨页或跨栏的续题，请核对题框。")
+    if subject in ("语文", "英语"):
+        warnings.append("无单独题号的作文、语法填空或完形填空可能漏题，请对照原卷补框。")
+        if has_material:
+            warnings.append("已为部分小题附上共用材料。请核对每篇的起止、题号和分值，缺段可用「添加材料」补齐。")
+        else:
+            warnings.append("请核对阅读材料，可用「添加材料」给本题补框。")
     if used_ocr:
         warnings.append("已使用本机文字识别，公式与图形请以原题图为准。")
     return dict(pages=pages, questions=questions, warnings=warnings)

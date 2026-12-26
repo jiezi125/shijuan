@@ -3,10 +3,10 @@ import json, re, uuid, sqlite3, os, math, shutil, zipfile
 from datetime import date, datetime
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
+from school import KINDS, SUBJECTS, scores
 
 BASE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get('SHIJUAN_DATA', BASE / 'data')).resolve()
-KINDS = ['单选题', '多选题', '填空题', '解答题', '其他']
 def uid():
     return uuid.uuid4().hex[:12]
 
@@ -16,11 +16,11 @@ def safe(s):
         return '未命名'
     return s
 
-def tags(v):
+def tags(v, subject='数学'):
     if isinstance(v,str):
         v = re.split(r'[,，、;；\s]+',v)
     result = list(dict.fromkeys(str(t).strip() for t in v if str(t).strip()))
-    if any(k in t for k in ['椭圆','双曲线','抛物线'] for t in result) and '圆锥曲线' not in result:
+    if subject == "数学" and any(k in t for k in ['椭圆','双曲线','抛物线'] for t in result) and '圆锥曲线' not in result:
         result.insert(0,'圆锥曲线')
     return result[:30]
 
@@ -43,12 +43,15 @@ def question(v,p,old=None):
     if not q['number']: raise ValueError('请填写原题号')
     q['kind'] = v.get('kind') if v.get('kind') in KINDS else '其他'
     q['difficulty'] = int(bounded(v.get('difficulty') or 3,1,5))
-    q['tags'] = tags(v.get('tags') or [])
-    q['max_score'] = bounded(v.get('max_score') or (12 if q['kind']=='解答题' else 6 if q['kind']=='多选题' else 5),.1,1000)
+    subject = p.get('subject','数学')
+    q['tags'] = tags(v.get('tags') or [], subject)
+    q['max_score'] = bounded(v.get('max_score') or scores(subject)[q['kind']],.1,1000)
     q['score'] = None if v.get('score') in ('',None) else bounded(v['score'],0,q['max_score'])
     q['blank'] = bounded(v.get('blank') or 0,0,22)
     if v.get('box') and p['pages']:
         q.update(rect(v,p['pages']))
+        if v.get('materials'):
+            q['materials'] = [rect(b,p['pages']) for b in v['materials']]
         q['parts'] = [rect(b,p['pages']) for b in v.get('parts',[])]
     elif not q['text']:
         raise ValueError('请框选原题或输入题干')
@@ -63,7 +66,7 @@ def crop(p,q):
     dest = ROOT/'cache'/p['id']/(q['id']+'.png')
     dest.parent.mkdir(parents=True,exist_ok=True)
     pieces = []
-    for b in [q,*q.get('parts',[])]:
+    for b in [*q.get('materials',[]),q,*q.get('parts',[])]:
         with Image.open(ROOT/p['folder']/p['pages'][b['page']-1]) as im:
             box = tuple(round(x*(im.width if i%2==0 else im.height)) for i,x in enumerate(b['box']))
             pieces.append(im.convert('RGB').crop(box))
@@ -82,8 +85,11 @@ class Library:
         self.root.mkdir(parents=True,exist_ok=True)
         self.db = sqlite3.connect(self.root/'档案.sqlite')
         self.db.execute('CREATE TABLE IF NOT EXISTS papers(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
-        if demo and not self.all(True):
-            self.example()
+        if demo:
+            present = {p['subject'] for p in self.all(True) if p['origin']=='示例卷'}
+            for subject in reversed(SUBJECTS):
+                if subject not in present:
+                    self.example(subject)
 
     def new(self,subject,title,day,origin='原卷'):
         d = date.fromisoformat(day).isoformat()
@@ -159,41 +165,52 @@ class Library:
                 if file.is_file() and not file.name.endswith('-journal'):
                     z.write(file,file.relative_to(ROOT))
 
-    def example(self):
-        import tutor
-        data = tutor.practice('圆锥曲线',6,73)
-        data.sort(key=lambda q:(KINDS.index(q['kind']),q['difficulty']))
-        p = self.new('数学','圆锥曲线 · 周末小测', date.today().isoformat(),'示例卷')
+    def example(self, subject):
+        """演示题只写入演示空间。已有的示例卷（包括已归档的）保留原样。"""
+        import practice
+        from school import CAUSES
+        topics = list(practice.limits(subject))[:5]
+        data = practice.generate(subject, topics, len(topics), 73)
+        p = self.new(subject, subject+' · 周末小测', date.today().isoformat(), '示例卷')
         root = ROOT/p['folder']
-        font = lambda n:ImageFont.truetype('msyh.ttc',n)
-        for n in range(2):
-            im = Image.new('RGB',(1260,1782),'white')
-            pen = ImageDraw.Draw(im)
-            pen.text((80,65),'数学   /   圆锥曲线 · 周末小测',font=font(44),fill='#182c2a')
-            pen.line((80,152,1180,152),fill='#526d6c',width=2)
-            pen.text((80,168),'拾卷原创示例     ·     第 '+str(n+1)+' 页',font=font(23),fill='#526d6c')
-            name = f'page{n+1:03}.jpg'
+        title, body, note = [ImageFont.truetype('msyh.ttc', n) for n in (44, 30, 23)]
+        def page():
+            name = f"page{len(p['pages'])+1:03}.jpg"
             p['pages'].append(name)
-            for j,item in enumerate(data[n*3:n*3+3]):
-                i = n*3+j
-                y = 244+490*j
-                line = ''
-                f = font(31)
-                y1 = y
-                for ch in str(i+1)+'．'+item['text']+'\n':
-                    if ch=='\n' or pen.textlength(line+ch,font=f)>1080:
-                        pen.text((85,y1),line,font=f,fill='black')
-                        y1+=49
-                        line = ''
-                    if ch!='\n': line+=ch
-                maxscore = 12 if item['kind']=='解答题' else 6 if item['kind']=='多选题' else 5
-                v = dict(item,number=str(i+1),page=n+1,box=[.055,(y-12)/1782,.95,(y1+15)/1782],max_score=maxscore,reviewed=True)
-                if i<5 or item['kind']=='解答题':
-                    v['score'] = (0 if i in [1,3] else maxscore//2 if i==5 else maxscore)
-                    if v['score']<maxscore: v['cause']='计算失误' if i==1 else '条件遗漏'
-                q = question(v,p)
-                if i==1: q['attempts']=[dict(date=p['date'],result='提示后做对',note='先列已知条件')]
-                p['questions'].append(q)
-            im.save(root/name,quality=95)
             p['files'].append(dict(role='原卷',name=name))
+            img = Image.new('RGB',(1260,1782),'white')
+            draw = ImageDraw.Draw(img)
+            draw.text((80,65),p['title'],font=title,fill='#182c2a')
+            draw.line((80,152,1180,152),fill='#526d6c',width=2)
+            draw.text((80,168),f"拾卷示例     ·     第 {len(p['pages'])} 页",font=note,fill='#526d6c')
+            return img, draw, 244
+        im, pen, y = page()
+        for i, item in enumerate(data):
+            lines = []
+            line = ''
+            for word in re.findall(r"[a-zA-Z]+(?:['-][a-zA-Z]+)*|.", str(i+1)+'．'+item['text']+'\n', re.S):
+                if word=='\n' or pen.textlength(line+word,font=body)>1080:
+                    lines.append(line)
+                    line = ''
+                if word!='\n':
+                    line += word
+            if y+len(lines)*47 > 1690 and y>244:
+                im.save(root/p['pages'][-1],quality=95)
+                im, pen, y = page()
+            y0 = y
+            for line in lines:
+                pen.text((85,y),line,font=body,fill='#182c2a')
+                y += 47
+            q = question(dict(item,number=str(i+1),page=len(p['pages']),
+                              box=[.055,(y0-10)/1782,.95,(y+10)/1782],reviewed=True),p)
+            if i in (0, 2):
+                q['score'] = q['max_score']
+            if i in (1, 3):
+                q['score'] = 0 if i==1 else round(q['max_score']/2, 2)
+                q['cause'] = CAUSES[subject][i]
+            if i==1:
+                q['attempts']=[dict(date=p['date'],result='提示后做对',note='再独立做一次')]
+            p['questions'].append(q)
+            y += 155
+        im.save(root/p['pages'][-1],quality=95)
         self.save(p)
