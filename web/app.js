@@ -18,7 +18,7 @@ const select=(n,opts,v,more='')=>`<select name="${n}" ${more}>${opts.map(t=>{con
 const tick=(n,t,on=true)=>`<label class="check"><input type="checkbox" name="${n}" value="1" ${on?'checked':''}>${t}</label>`
 const tile=(i,c='')=>`<span class="tile ${c}">${icon(i)}</span>`
 const empty=(i,h,t,b='')=>`<div class="empty">${tile(i)}<h3>${h}</h3><p>${t}</p>${b}</div>`
-const head=(h,s,b='',sticker=false)=>`<div class="bar"><div class="page-title">${sticker?stickerButton():''}<div><h1>${esc(h)}</h1><p class="sub">${esc(s)}</p></div></div><div class="row">${b}</div></div>`
+const head=(h,s,b='',sticker=false)=>`<div class="bar"><div class="page-title"><h1>${esc(h)}</h1>${s?`<p class="sub">${esc(s)}</p>`:''}</div><div class="row">${sticker?stickerButton():''}${b}</div></div>`
 const labels=q=>q.tags.map(t=>btn('tag',esc(t),'tag',t)).join(' ')
 const formData=s=>Object.fromEntries(new FormData($(s)))
 const paper=()=>state.papers.find(p=>p.id===pid), question=()=>all.find(q=>q.id===qid)
@@ -111,29 +111,13 @@ function persist(){
 }
 // 贴纸选择独立于选题。清空练习册时仍保留，浏览器只存图片编号和打印偏好。
 let stickerDraft,stickerSub=''
-// 这里只存原作信息。贴纸图片始终从本机读取。
-const castoria=[
- {id:'pixiv-93854804',name:'蓝帽微笑',artist:'SeNA'},
- {id:'pixiv-98895919',name:'踏浪',artist:'しょうぶ'},
- {id:'pixiv-84169156',name:'星光法杖',artist:'SunTail'},
- {id:'pixiv-106117942',name:'泡面计时',artist:'あすねこ'},
- {id:'pixiv-110375823',name:'夏日白帽',artist:'彩雲'},
- {id:'pixiv-83803953',name:'旅途启程',artist:'SunTail'},
- {id:'pixiv-133659281',name:'粉色礼裙',artist:'彩雲'}
-]
-function originalLink(work,label){
- return `<a href="https://www.pixiv.net/artworks/${work.id.slice(6)}" target="_blank" rel="noopener noreferrer" title="在 Pixiv 查看 ${esc(work.artist)} 的原作">${esc(label)} ↗</a>`
-}
 function stickerSettings(){
  return new Map(JSON.parse(localStorage.getItem(stickerKey)||'[]'))
 }
 function stickerFor(sub,settings=stickerSettings()){
- const {id,print}=settings.get(sub)??{id:'read',print:true}
- const find=key=>state.stickers?.find(s=>s.id===key)
- // 兼容旧版三款贴纸和各科的打印偏好，保留明确选择的「不使用」。
- const old=['read','cheer','magic'].indexOf(id)
- const item=old<0?find(id):find(castoria[old].id)||find(['cat','rabbit','fox'][old])
- return {item,print}
+ const {id,print}=settings.get(sub)??{id:'',print:false}
+ const item=state.stickers?.find(s=>s.id===id)
+ return {item,print:!!item&&print}
 }
 function stickerImage(item){
  return `<img alt="" src="${esc(endpoint('sticker',{id:item.id}))}" loading="lazy">`
@@ -143,10 +127,9 @@ function stickerSubject(){
 }
 function stickerButton(){
  const sub=stickerSubject(),{item}=stickerFor(sub)
- const label=scope()?(item?'换贴纸':'添加贴纸'):'分科贴纸'
- const desc=sub+' · '+(item?item.name:'无贴纸')+'，'+label
- return `<button type="button" class="sticker-open" data-act="stickers" aria-haspopup="dialog" aria-label="${esc(desc)}" title="${esc(desc)}">
- ${item?stickerImage(item):icon('plus')}<span>${label}</span></button>`
+ const desc=sub+' · '+(item?item.name:'无贴纸')
+ return `<button type="button" class="sticker-open" data-act="stickers" aria-haspopup="dialog" title="${esc(desc)}">
+ ${item?stickerImage(item):''}贴纸</button>`
 }
 function stickerPrintControl(){
  const {item,print}=stickerFor(bookSub)
@@ -161,36 +144,31 @@ function updateSticker(){
 function openStickers(){
  stickerDraft=stickerSettings()
  const sub=stickerSubject()
- popup('错题本贴纸',`<form id="stickerPicker" class="stack">
- <div class="row">${scope()?input('stickerSub',sub,'hidden')+`<strong>${esc(sub)}</strong>`:select('stickerSub',subjects(),sub,'aria-label="设置贴纸的学科"')}<small>每科可以选不同的贴纸。</small></div>
+ popup('贴纸',`<form id="stickerPicker" class="stack">
+ <div class="row">${scope()?input('stickerSub',sub,'hidden')+`<strong>${esc(sub)}</strong>`:select('stickerSub',subjects(),sub,'aria-label="设置贴纸的学科"')}<small>按学科保存</small></div>
  <div id="stickerGallery" role="group" aria-label="选择贴纸"></div>
  <div class="split"><label class="btn small sticker-upload">${icon('plus')}添加图片<input type="file" name="file" accept="image/png,image/jpeg,image/webp" aria-describedby="stickerHelp"></label>
- <small id="stickerHelp">PNG、JPG、WebP 静态图，<span>上限 8 MB、1600 万像素</span><br>选图即存入本机，保存设置后用于这一科。</small></div>
- <div class="split separate">${tick('stickerPrint','在练习册首页打印贴纸')}
+ <small id="stickerHelp">PNG、JPG、WebP，<span>最多 8 MB、1600 万像素</span><br>添加的图片会保存在本机。</small></div>
+ <div class="split separate">${tick('stickerPrint','首页打印贴纸',false)}
  <button class="primary" type="submit">保存设置</button></div></form>`)
  drawStickers()
 }
 function drawStickers(){
  const form=$('#stickerPicker'),sub=form.elements.stickerSub.value
  const {item,print}=stickerFor(sub,stickerDraft),items=state.stickers||[]
- const card=({id,name,builtin,artist})=>`<div class="sticker-cell">
+ const card=({id,name,builtin})=>`<div class="sticker-cell">
  <label><input type="radio" name="sticker" value="${esc(id)}" ${id===(item?.id||'')?'checked':''}>
  <span class="sticker-frame">${id?stickerImage({id}):'<span class="sticker-none"></span>'}<span title="${esc(name)}">${esc(name)}</span></span></label>
- ${artist?originalLink({id,artist},artist):''}
  ${builtin?'':`<button type="button" data-act="deleteSticker" data-val="${esc(id)}" aria-label="删除贴纸 ${esc(name)}" title="删除贴纸">×</button>`}</div>`
- const installed=castoria.filter(work=>items.some(s=>s.id===work.id))
- const mine=items.filter(s=>!s.builtin&&!installed.some(work=>work.id===s.id))
  const none={id:'',name:'不使用',builtin:true}
- const animals=items.filter(s=>s.builtin)
- const section=(title,group)=>group.length?`<h3>${title}</h3><div class="sticker-grid">${group.map(card).join('')}</div>`:''
- $('#stickerGallery').innerHTML=
-  (installed.length?section('术呆 · 阿尔托莉雅·卡斯特 <small>点画师名看原作</small>',[...installed,none]):'')+
-  (installed.length?`<details class="sticker-animals" ${item?.builtin?'open':''}><summary>小动物 · 小猫、小兔、狐狸</summary><div class="sticker-grid">${animals.map(card).join('')}</div></details>`:section('小动物',[...animals,none]))+
-  section('我的贴纸',mine)+
-  (installed.length===castoria.length?'':`<details class="sticker-sources"><summary>去 Pixiv 看术呆原作</summary>
-  <p>可用「添加图片」导入你有权使用的作品。分享练习册前，请确认画师允许转载。</p>
-  <div>${castoria.map(work=>originalLink(work,work.name+' · '+work.artist)).join('')}</div></details>`)
- form.elements.stickerPrint.checked=!!item&&print
+ const builtins=items.filter(s=>s.builtin),mine=items.filter(s=>!s.builtin)
+ const section=(title,group)=>`<h3>${title}</h3><div class="sticker-grid">${group.map(card).join('')}</div>`
+ const gallery=$('#stickerGallery')
+ gallery.innerHTML=section('内置',[none,...builtins])+(mine.length?section('我的图片',mine):'')
+ gallery.scrollTop=0
+ const selected=gallery.querySelector('input:checked')
+ if(selected&&selected.getBoundingClientRect().bottom>gallery.getBoundingClientRect().bottom)selected.scrollIntoView({block:'nearest'})
+ form.elements.stickerPrint.checked=print
  form.elements.stickerPrint.disabled=!item
 }
 async function uploadSticker(field){
@@ -214,10 +192,7 @@ async function deleteSticker(id){
  await busy('正在删除贴纸…',()=>api('sticker-delete',{id}))
  const saved=stickerSettings()
  for(const choices of [saved,stickerDraft]){
-  for(const sub of new Set([...subjects(),...choices.keys()])){
-   const choice=stickerFor(sub,choices)
-   if(choice.item?.id===id)choices.set(sub,{id:'',print:choice.print})
-  }
+  for(const [sub,choice] of choices)if(choice.id===id)choices.set(sub,{id:'',print:false})
  }
  state.stickers=state.stickers.filter(s=>s.id!==id)
  localStorage.setItem(stickerKey,JSON.stringify([...saved]))
@@ -260,7 +235,8 @@ function go(view,extra={}){
 }
 function render(){
  drawNavigation()
- $('#main').innerHTML=(demo?`<div class="banner split">演示空间 · 所有改动与个人档案分开保存。<a href="/">返回我的试卷库 →</a></div>`:'')+({home,review,bank,wrong:bank,insight,book}[current])()
+ $('#demoLink').hidden=demo
+ $('#main').innerHTML=(demo?`<div class="banner split">示例卷的成绩单独保存。<a href="/">返回我的试卷库 →</a></div>`:'')+({home,review,bank,wrong:bank,insight,book}[current])()
  if(current==='review')wirePage()
 }
 function reviewAt(id,qi){
@@ -269,47 +245,44 @@ function reviewAt(id,qi){
  go('review')
 }
 function stat(i,c,n,t){return `<div class="stat">${tile(i,c)}<article><b>${n}</b><small>${t}</small></article></div>`}
-function art(){
- return `<svg class="art" viewBox="0 0 430 220" aria-hidden="true">
- <g fill="none" stroke="#9ccfb9" opacity=".28"><circle cx="268" cy="145" r="192"/><circle cx="268" cy="145" r="149"/><circle cx="268" cy="145" r="106"/></g>
- <g transform="translate(78,45) rotate(-8 135 90)"><rect width="276" height="183" rx="9" fill="#90bfac"/><rect x="6" y="-6" width="263" height="178" rx="6" fill="#d1e2ce"/>
- <path d="M11 -12Q70 -18 137 5Q202 -16 265 -12V163Q201 157 137 175Q74 155 11 163Z" fill="#fffcef"/>
- <g stroke="#bed4c8" fill="none" stroke-width="2"><path d="M137 6V172M32 72H113M32 85H113M32 98H93M32 125H113M32 138H86M157 117H245M157 131H228"/></g>
- <text x="30" y="43" font-size="19" font-weight="bold" fill="#265a4e">复习笔记</text>
- <g transform="translate(201 52)" stroke="#2c7765" stroke-width="2" fill="none"><ellipse rx="48" ry="16"/><ellipse rx="48" ry="16" transform="rotate(60)"/><ellipse rx="48" ry="16" transform="rotate(-60)"/><circle r="5" fill="#e9ac4c" stroke="none"/></g>
- <path d="M149 -1L164 -5V40L156 33L149 41Z" fill="#eeae55"/></g>
- <g transform="translate(373 58) rotate(21)"><rect width="13" height="136" rx="4" fill="#f7c568"/><path d="M0 130h13l-6 24z" fill="#ffe6ac"/><path d="M4 145h6l-3 9z" fill="#243d34"/><path d="M0 17h13" stroke="#204b42" stroke-width="5"/></g></svg>`
-}
 function subjectBar(){
- return `<div class="subjects" role="group" aria-label="按学科查看试卷">${core.map((sub,i)=>{
-  const papers=state.papers.filter(p=>p.subject===sub),n=papers.flatMap(p=>p.questions).filter(needs).length
-  return `<button data-act="subject" data-val="${sub}" aria-pressed="${homeSub===sub}" class="subject s${i}"><span><strong>${sub}</strong><small>${papers.length} 份</small></span><span>${n?'待复做 '+n+' 题':papers.length?'暂无待复做':'还没导入'}</span></button>`
+ const tabs=['',...subjects()]
+ return `<div class="subjects library-tabs" role="group" aria-label="按学科查看试卷">${tabs.map(sub=>{
+  const count=state.papers.filter(p=>!sub||p.subject===sub).length
+  return `<button data-act="subject" data-val="${esc(sub)}" aria-pressed="${homeSub===sub}">${esc(sub||'全部')}<span>${count}</span></button>`
  }).join('')}</div>`
 }
 function home(){
  const papers=state.papers.filter(p=>!homeSub||homeSub===p.subject)
  const qs=all.filter(q=>!homeSub||q.p.subject===homeSub)
- const next=qs.filter(needs)
+ const next=qs.filter(needs),graded=qs.filter(done).length
+ const filter=select('homeSub',[['','全部学科'],...subjects()],homeSub,'aria-label="试卷学科"')
+ const summary=papers.length?`${papers.length} 份试卷　${qs.length} 道题　已批 ${graded} 题`:''
  const example=next.find(q=>q.tags.length)
- const phrase=example?`${example.p.subject} ${example.tags[0]} 待复做错题`:(homeSub||'全部')+'错题'
- return `<section class="hero"><article><div class="over">高考备考　/　语数英 · 物化生</div><h1>${homeSub?esc(homeSub)+'复习':all.length?'从失分的那一步，重新练起。':'六科试卷，分科练习。'}</h1>
- <p>${next.length?'还有 '+next.length+' 道失分题待独立复做。选出原题，或换一组新题试试。':'按考点找回不同卷子里的错题，每科单独整理成册。'}</p>
- <div class="row">${btn('upload',icon('plus')+' 导入试卷','gold')}${btn('practice','生成专项练习','outline')}${next.length?btn('todo','复做错题 '+icon('right'),'outline'):!demo?btn('demo','试用示例卷','outline'):''}</div></article>${art()}</section>
- ${subjectBar()}
- <div class="grid"><section class="card"><div class="bar"><h2>${esc(homeSub||'我的试卷')} <small>${papers.length} 份 · ${qs.length} 题</small></h2><div class="row">${select('homeSub',[['','全部学科'],...subjects()],homeSub,'aria-label="试卷学科"')}${btn('manual','手动录入','small')}</div></div>
- ${papers.map(p=>paperRow(p)).join('')||empty('folder','还没有'+esc(homeSub)+'试卷','导入 PDF、扫描图片或手机照片，按考试日期归档。',btn('upload','选择试卷','picked'))}
- ${state.archived.length?`<details class="separate"><summary>回收站（${state.archived.length}）</summary>${state.archived.map(p=>`<div class="line split">${esc(p.subject)} · ${esc(p.title)}${btn('restore','恢复','small',p.id)}</div>`).join('')}</details>`:''}</section>
- <aside class="stack"><section class="card quick"><div class="bar"><h2>快速组卷</h2><span class="stamp">本地筛题</span></div>
- ${area('phrase',phrase,2,'例如 最近三周物理电场错题')}<p class="sub">可输入时间、学科、考点和题型，筛选后再打印。</p><div class="row">${btn('phrase','筛选错题 '+icon('right'),'primary')}</div></section>
- <section class="card"><h2>${esc(homeSub||'六科')}复盘</h2><p class="sub mb">已批 ${qs.filter(done).length} 题，累计失分 ${qs.filter(wrong).length} 题。按考点看失分，或直接去补练。</p>
- <div class="row">${btn('analyze','查看学情','picked',homeSub)}${btn('practice','补练新题','small')}</div></section>
- ${!demo?'<a href="/?demo=1">打开六科演示空间 →</a>':''}</aside></div>`
+ const exampleLink=example?`<button class="example-query" type="button" data-act="topic" data-val="${esc(example.id)}">待复做 · ${esc(example.p.subject)} · ${esc(example.tags[0])}${icon('right')}</button>`:''
+ const controls=btn('manual','手动录入')+btn('practice','生成专项练习')+btn('upload',icon('plus')+' 导入试卷','primary')
+ const queue=next.slice(0,4).map(q=>`<button class="retry-row" data-act="redo" data-val="${esc(q.id)}">
+ <span><strong>${esc(q.tags[0]||q.kind)}</strong><small>${esc(q.p.title)}　第 ${esc(q.number)} 题</small></span>${icon('right')}</button>`).join('')
+ return head(homeSub?homeSub+'试卷':'试卷库',summary,controls)+
+ `<div class="grid library"><section class="card">
+ ${subjectBar()}<div class="library-select">${filter}</div>
+ ${papers.length?`<div class="paper-list"><div class="paper-columns paper-labels"><span>试卷名称</span><span>考试日期</span><span>已批 / 总题数</span><span>失分题</span></div>
+ ${papers.map(paperRow).join('')}</div>`:empty('paper','暂无'+esc(homeSub)+'试卷','可以导入 PDF 或照片，也可以手动录题。','<div class="row">'+btn('upload','选择文件','picked')+(!demo?btn('demo','示例卷','link'):'')+'</div>')}
+ ${state.archived.length?`<details class="separate"><summary>回收站（${state.archived.length}）</summary>${state.archived.map(p=>`<div class="line split"><span>${esc(p.subject)} · ${esc(p.title)}</span>${btn('restore','恢复','small',p.id)}</div>`).join('')}</details>`:''}</section>
+ <aside class="stack"><section class="card quick"><h2>找错题</h2>
+ <form id="phraseSearch" class="row">${input('phrase','','search','class="grow" aria-label="搜索错题" placeholder="最近三周物理电场错题"')}<button class="primary">筛选错题</button></form>
+ ${exampleLink||'<p class="sub">可按时间、学科、考点或题型查找。</p>'}
+ </section>
+ <section class="card retries"><div class="split"><h2>待复做 <small>${next.length} 题</small></h2>${next.length?btn('todo','查看全部','small link'):''}</div>
+ ${queue||`<p class="sub mt">${graded?'暂无待复做的错题。':'在原卷点「整卷登分」，没得满分的题会列在这里。'}</p>`}
+ ${graded?`<div class="split separate"><small>共 ${qs.filter(wrong).length} 道失分题</small>${btn('analyze','查看学情','small link',homeSub)}</div>`:''}</section></aside></div>`
 }
 function paperRow(p){
- let qs=p.questions,bad=qs.filter(wrong).length,c=qs.filter(done).length
- return `<div class="line listitem">${tile('paper',p.origin==='原卷'?'':'blue')}<article>${btn('review',esc(p.title),'list-title',p.id)}
- <div class="source">${esc(p.subject)}　·　${p.date}　·　${p.origin}　·　${qs.length} 题</div></article>
- <div class="status">${bad?`<span class="stamp orange">失分 ${bad} 题</span>`:`<span class="tag">已批 ${c} 题</span>`}</div>${btn('review','查看 '+icon('right'),'link small',p.id)}</div>`
+ const qs=p.questions,bad=qs.filter(wrong).length,c=qs.filter(done).length
+ return `<button class="paper-columns paper-row" data-act="review" data-val="${esc(p.id)}">
+ <span class="paper-name"><strong>${esc(p.title)}</strong><small>${esc(p.subject)} · ${esc(p.origin)}</small></span>
+ <time>${esc(p.date)}</time><span class="graded"><span>已批 </span>${c} / ${qs.length}</span>
+ <span class="lost"><span>失分 </span>${bad?`<b>${bad} 题</b>`:c?'0 题':'—'}</span></button>`
 }
 function materials(adding=false){
  let fields=['答题卡','参考答案','教师批改'].map(a=>fld(a+'（可选）',input(a,'','file','multiple accept="image/*,.pdf"'))).join('')
@@ -319,7 +292,7 @@ function materials(adding=false){
  <p class="sub">PDF 或多张图片。可调整页序，合计上限 180 MB。</p><div id="files"></div></div>
  ${tick('ocr','扫描件使用本机文字识别，可能需要几分钟')}`}
  ${adding?fields:`<details><summary>添加答题卡、参考答案或教师批改</summary><section class="stack mt">${fields}</section></details>`}
- <p class="banner">附件仅归档，分数请按实际批改结果录入。按所选学科识别考点。请核对题号、共用材料、实验图和跨页内容。</p>
+ <p class="banner">附件随卷保存，分数需手动录入。</p>
  <button class="primary">${adding?'保存附件':'导入并识别'}</button></form>`
 }
 function practice(topic='',subject=scope()){
@@ -329,7 +302,7 @@ function practice(topic='',subject=scope()){
  <div id="options"></div>
  <div id="practiceTotal" hidden>${fld('总题数',input('count',5,'number','min=1 max=100 required'))}<p id="tip" class="sub"></p></div>
  <div id="placement" hidden></div>
- <p class="sub">新题附答案与解析，会单独存入本机试卷库。生成后只更新所选学科的练习册。</p>
+ <p class="sub">练习和解析会存入试卷库，只更新这一科的选题。</p>
  <button class="primary" disabled>生成并查看练习册</button></form>`)
  practiceOptions(sub,topic)
 }
@@ -383,8 +356,8 @@ function review(){
  ${fld('错因 / 失分小问',input('cause',q.cause,'text','list="causes" placeholder="记录卡住的步骤或失分小问"'))}
  <datalist id="causes">${[...(plan?.causes||[]),'概念不清','条件遗漏','审题失误','时间不足','书写失分'].map(s=>`<option>${s}</option>`).join('')}</datalist>
  ${fld('题干 · 有题框时默认按原图打印',area('text',q.text,4,'请对照原页检查材料、图形、符号与题目边界'))}
- <details><summary>我的作答 ${q.student?'（已记录）':''}</summary>${area('student',q.student,3,'录入作答过程，方便诊断')}</details>
- ${fld('参考答案',area('answer',q.answer,2))+fld('分步解析',area('solution',q.solution,4,'可录入官方解析，或保存后使用解题助手'))}
+ <details><summary>我的作答 ${q.student?'（已记录）':''}</summary>${area('student',q.student,3,'写下你的解题过程')}</details>
+ ${fld('参考答案',area('answer',q.answer,2))+fld('分步解析',area('solution',q.solution,4,'可粘贴参考解析'))}
  <div class="row"><button class="primary">保存本题</button><button class="picked" name="next" value="1">保存并下一题</button>${qid?btn('delete','删除','link danger push'):''}</div></form>
  ${qid?`<div class="separate row">${btn('assist','解题助手','small','solve')+btn('assist','分析作答','small','grade')+btn('assist','出变式','small','vary')+btn('redo','复做记录','small',qid)}</div>`:''}
  </section></div>`
@@ -448,7 +421,7 @@ function scores(){
 }
 function redo(id){
  const q=all.find(q=>q.id===id)
- popup('复做第 '+q.number+' 题',`<div class="sub mb">${esc(q.p.title)}　·　请在纸上作答，再展开解析。</div>${bodyQ(q)}
+ popup('复做第 '+q.number+' 题',`<div class="sub mb">${esc(q.p.title)}　·　${esc(q.kind)}</div>${bodyQ(q)}
  <details class="separate"><summary>核对答案与解析</summary><div class="pre mt">${esc(q.answer||'暂无答案')}\n${esc(q.solution||'暂无详细解析')}</div></details>
  <form class="stack separate" id="redo">${input('qid',id,'hidden')+fld('本次复做',select('result',[['','请选择结果'],'独立做对','提示后做对','仍然失分'],'','required'))+fld('卡在哪一步',input('note','','text','placeholder="选填"'))}<button class="primary">记录结果</button></form>
  <div class="separate"><div class="split"><h3>历史记录</h3>${q.attempts.length?btn('undo','撤销上一次','link',id):''}</div>
@@ -470,8 +443,9 @@ function periodNumber(text){
  if(!m)return 0
  return (m[1]?10*(m[1]==='十'?1:digits.indexOf(m[1][0])):0)+(m[2]?digits.indexOf(m[2]):0)
 }
-function phrase(){
- let t=$('[name=phrase]').value.trim(),s=t, start='',d=new Date(state.today+'T12:00:00')
+function phrase(query){
+ const t=query.trim()
+ let s=t, start='',d=new Date(state.today+'T12:00:00')
  const m=t.match(/(?:近|最近|过去)([零一二两三四五六七八九十百千\d]+)(?:个)?(月|天|周|年)/)
  if(m){
   const n=periodNumber(m[1])
@@ -498,12 +472,12 @@ function phrase(){
 function bank(){
  const bad=current==='wrong',f=filters,qs=filterQs(),papers=state.papers.filter(p=>!f.sub||p.subject===f.sub),tags=[...new Set(all.filter(q=>!f.sub||q.p.subject===f.sub).flatMap(q=>q.tags.length?q.tags:['未标知识点']))]
  const multi=qs.some(q=>q.p.subject!==qs[0].p.subject)
- return head(bad?'错题本':'全部题目',bad?'包含部分失分，独立复做成功后仍保留初次记录。':'按试卷、题型或知识点检索，每一道题都保留出处。',btn('practice','生成专项练习')+btn('nav',bookLabel(),'primary','book'),bad)+
+ return head(bad?'错题本':'全部题目',bad?'没得满分的题都会保留。复做记录不影响原分数。':'',btn('practice','生成专项练习')+btn('nav',bookLabel(),'primary','book'),bad)+
  `<form class="card mb" id="filter"><div class="row mb">${input('search',f.search,'search','class="grow" placeholder="题干、卷名、错因或考点"')+select('sub',[['','全部学科'],...subjects()],f.sub)+select('kind',[['','全部题型'],...kinds],f.kind)+select('tag',[['','全部知识点'],...tags],f.tag)}</div>
- <div class="row">${select('paper',[['','全部试卷'],...papers.map(p=>[p.id,p.subject+' · '+p.title])],f.paper,'style="max-width:220px"')+select('status',[['','全部状态'],...(bad?[['todo','待独立复做'],['again','已独立做对'],['repeat','曾反复失分或用提示']]:[['pending','未批'],['bad','失分题'],['good','满分题']])],f.status)}
+ <div class="row">${select('paper',[['','全部试卷'],...papers.map(p=>[p.id,p.subject+' · '+p.title])],f.paper,'style="max-width:220px"')+select('status',[['','全部状态'],...(bad?[['todo','待复做'],['again','已独立做对'],['repeat','复做时失分或用过提示']]:[['pending','未批'],['bad','失分题'],['good','满分题']])],f.status)}
  起始日期 ${input('start',f.start,'date')}<button class="primary push">查询</button>${btn('clearfilter','重置','link')}</div></form>
- <div class="card"><div class="bar"><div><h2>共 ${qs.length} 题</h2>${multi?'<small>勾选的题会分别加入各科练习册。要替换某科选题，请先筛选学科。</small>':''}</div><div class="row">${btn('selectall',multi?'按科全部加入':'全部加入','small')+(multi?'':btn('make','用结果组卷','small primary'))}</div></div>
- ${qs.slice(0,limit).map(q=>qrow(q)).join('')||empty('book','没有匹配的题目','核对知识点和日期，并确认已填写实际得分。',btn('nav','查看试卷库','picked','home'))}
+ <div class="card"><div class="bar"><div><h2>共 ${qs.length} 题</h2>${multi?'<small>勾选后按学科分开组卷。</small>':''}</div><div class="row">${btn('selectall',multi?'按科全部加入':'全部加入','small')+(multi?'':btn('make','用结果组卷','small primary'))}</div></div>
+ ${qs.slice(0,limit).map(q=>qrow(q)).join('')||empty('book','没有匹配的题目','检查筛选条件，或返回试卷库查看原卷。',btn('nav','查看试卷库','picked','home'))}
  ${qs.length>limit?btn('more','查看更多','mt'):''}</div>`
 }
 function qrow(q,bookmode=false,i=0){
@@ -526,8 +500,8 @@ function suggestedTopic(questions){
 }
 function overview(){
  const graded=all.filter(done),bad=graded.filter(wrong)
- return head('六科学情','只统计已登分的题目。各科按已批分值计算得分率，未批题不计入分母。',select('insSub',[['','全部学科'],...subjects()],'','aria-label="分析学科"'))+
- `<div class="stats">${stat('paper','',graded.length,'已批题数')+stat('mark','rose',bad.length,'累计失分题')+stat('book','amber',bad.filter(needs).length,'待独立复做')+stat('check','blue',bad.filter(q=>last(q)==='独立做对').length,'已独立做对')}</div>
+ return head('学情分析','得分率只计算已登分的题。',select('insSub',[['','全部学科'],...subjects()],'','aria-label="分析学科"'))+
+ `<div class="stats">${stat('paper','',graded.length,'已批题数')+stat('mark','rose',bad.length,'失分题数')+stat('book','amber',bad.filter(needs).length,'待复做')+stat('check','blue',bad.filter(q=>last(q)==='独立做对').length,'已独立做对')}</div>
  <div class="three overview">${subjects().map(sub=>{
   const qs=graded.filter(q=>q.p.subject===sub),todo=qs.filter(needs)
   const rate=qs.length?Math.round(100*sum(qs,q=>q.score)/sum(qs,q=>q.max_score)):0
@@ -535,10 +509,10 @@ function overview(){
   return `<section class="card"><div class="split"><h2>${esc(sub)}</h2><small>${qs.length?'得分率 '+rate+'%':'暂无得分'}</small></div>
   <div class="meter"><i style="width:${rate}%"></i></div>
   <p>已批 ${qs.length} 题　·　待复做 ${todo.length} 题</p>
-  <p class="sub">${weak?'优先复习 '+esc(weak[0])+' · 待复做题共丢 '+Number(weak[1].toFixed(2))+' 分':todo.length?'给失分题补上考点，便于定位薄弱处。':qs.length?'已批题暂时没有待复做项。':'给试卷登分后再看考点分布。'}</p>
+  <p class="sub">${weak?esc(weak[0])+'　失分 '+Number(weak[1].toFixed(2))+' 分':todo.length?'待复做题还没标考点':qs.length?'暂无待复做的错题':'尚未登分'}</p>
   <div class="row mt">${btn('analyze','学科明细','small picked',sub)}${todo.length?btn('todo','复做错题','small',sub):''}${profile(sub)?btn('subjectPractice','专项练习','small',sub):''}</div></section>`
  }).join('')}</div>
- <p class="sub mt">优先复习按待复做题在各考点的失分值排序。多标签的题可同时出现在多个考点下，整体题数只计算一次。样本较少时请结合原题判断。</p>`
+ <p class="sub mt">每科列出待复做题中失分最多的考点。一题有多个考点时，总题数只算一次。</p>`
 }
 function insight(){
  const sub=subjects().includes(insSub)?insSub:''
@@ -561,19 +535,21 @@ function insight(){
  }).sort((a,b)=>b.loss-a.loss||b.rep.length-a.rep.length)
  const focus=suggestedTopic(qs)
  const target=rows.find(r=>r.t===focus?.[0])||rows.find(r=>r.b.some(needs))
+ const pending=target?target.b.filter(needs):[]
  const offline=profile(sub)?.practice
- const related=target&&offline&&(Object.hasOwn(offline,target.t)?target.t:target.b.filter(needs).flatMap(q=>q.tags).find(t=>Object.hasOwn(offline,t)))
+ const related=target&&offline&&(Object.hasOwn(offline,target.t)?target.t:pending.flatMap(q=>q.tags).find(t=>Object.hasOwn(offline,t)))
  const ratio=a=>a.length?a.filter(wrong).length+' / '+a.length:'—'
- return head('学情分析','只统计已登分题目，按初次失分从多到少排列。多标签题会出现在多行，不跨行相加。',select('insSub',[['','全部学科'],...subjects()],sub,'aria-label="分析学科"'))+
- `<div class="stats">${stat('paper','',qs.length,'已批题数')+stat('chart','rose',loss(qs),'累计失分')+stat('mark','amber',bad.filter(needs).length,'待独立复做')+stat('check','blue',bad.filter(q=>last(q)==='独立做对').length,'原题独立做对')}</div>`+
- (!qs.length?`<div class="card">${empty('chart','还没有这科的得分记录','先给一张试卷登分，看看分数丢在哪些步骤。',btn('subjectHome','去登分','picked',sub))}</div>`:
- `<div class="grid mb"><section class="card"><h2>${target?'建议先复盘 · '+esc(target.t):'暂无待复做题目'}</h2>
- ${target?`<p class="mt">已批 ${target.items.length} 题，失分 ${target.b.length} 题，共丢 ${target.loss} 分。${target.rep.length} 题复做时仍失分或依赖提示。</p>
- <p class="sub">${target.items.length<3?'样本较少，先查看原题和错因。':'先重做原题，隔几天再用新题检验能否独立完成。'}</p>
- <div class="row mt">${btn('weak','查看失分题','primary',target.t)+btn('weakbook','待复做题组卷','',target.t)+(related?btn('practice','补练 '+esc(related),'',related):'')}</div>`:'<p class="sub">继续用新题验证掌握情况。</p>'}</section>
+ return head(sub+'学情','按原卷得分统计。复做结果单独记录。',select('insSub',[['','全部学科'],...subjects()],sub,'aria-label="分析学科"'))+
+ `<div class="stats">${stat('paper','',qs.length,'已批题数')+stat('chart','rose',loss(qs),'累计失分')+stat('mark','amber',bad.filter(needs).length,'待复做')+stat('check','blue',bad.filter(q=>last(q)==='独立做对').length,'原题独立做对')}</div>`+
+ (!qs.length?`<div class="card">${empty('chart','还没有这科的得分记录','打开原卷，点「整卷登分」。',btn('subjectHome','去登分','picked',sub))}</div>`:
+ `<div class="grid mb"><section class="card"><h2>${target?'待复做 · '+esc(target.t):'暂无待复做的错题'}</h2>
+ ${target?`<p class="sub mt">${pending.length} 题，原卷共失 ${loss(pending)} 分</p>
+ ${pending.slice(0,3).map(q=>`<div class="line split"><div><p>${esc(q.p.title)}　第 ${esc(q.number)} 题</p>
+ <small>${esc([q.cause,last(q)||'未复做'].filter(Boolean).join(' · '))}</small></div>${btn('redo','复做','small',q.id)}</div>`).join('')}
+ <div class="row mt">${btn('weak','查看失分题','primary',target.t)+btn('weakbook','待复做题组卷','',target.t)+(related?btn('practice','专项练习','',related):'')}</div>`:'<p class="sub mt">历次得分见下方明细。</p>'}</section>
  <section class="card"><h2>失分原因</h2>${[...causes].sort((a,b)=>b[1]-a[1]).slice(0,5).map(([t,n])=>`<div class="line split"><span>${esc(t)}</span><small>${n} 题</small></div>`).join('')||'暂无'}</section></div>
- <div class="card"><h2>知识点明细</h2><p class="sub mb">“失分题”按题数计算，“失分率”按分值计算。最近三卷按考试日期选取，新题指生成练习的首次得分。</p>
- <div class="scroll"><table><thead><tr><th>考点</th><th>失分题 / 已批</th><th>失分值</th><th>失分率</th><th>最近三卷失分题</th><th>复做遇阻</th><th>新题失分题</th><th></th></tr></thead>
+ <div class="card"><h2>知识点明细</h2><p class="sub mb">按失分从多到少排列。失分率按分值计算。一题可能有多个考点，各行不能直接相加。</p>
+ <div class="scroll"><table><thead><tr><th>考点</th><th>失分题 / 已批</th><th>失分值</th><th>失分率</th><th>最近三卷失分题</th><th>复做失分或用过提示</th><th>生成练习失分题</th><th></th></tr></thead>
  <tbody>${rows.map(r=>`<tr><td>${esc(r.t)}</td><td>${ratio(r.items)}</td><td>${r.loss}</td><td>${r.rate}%<div class="meter"><i style="width:${r.rate}%"></i></div></td><td>${ratio(r.r)}</td><td>${r.rep.length}</td><td>${ratio(r.fresh)}</td><td>${r.b.length?btn('weak','重练','small',r.t):'—'}</td></tr>`).join('')}</tbody></table></div></div>`)
 }
 function ordered(){
@@ -586,17 +562,17 @@ function book(){
  const tabs=`<div class="subjects book-tabs" role="group" aria-label="切换学科练习册">${subjects().map((sub,i)=>
   `<button type="button" data-act="bookSub" data-val="${esc(sub)}" class="subject s${i}" aria-pressed="${sub===bookSub}"><span><strong>${esc(sub)}</strong><small>${books.get(sub).ids.size} 题</small></span></button>`
  ).join('')}</div>`
- return head('分科组卷台','每科单独选题、命名和导出。切换学科会保留其他科的练习。',btn('nav','继续选题','','bank')+(profile(bookSub)?btn('practice','生成新题','picked'):''),true)+tabs+
- (!qs.length?`<section class="card">${empty('book',esc(bookSub)+'练习册还没有题','从这科的题库或错题本里选题，选好后可以下载 PDF 或 Word。',btn('nav','从错题本选题','primary','wrong'))}</section>`:
+ return head('组卷台','切换学科会保留已选的题。',btn('nav','继续选题','','bank')+(profile(bookSub)?btn('practice','生成新题','picked'):''),true)+tabs+
+ (!qs.length?`<section class="card">${empty('book',esc(bookSub)+'练习册还没有题','可从题库或错题本选题。',btn('nav','从错题本选题','primary','wrong'))}</section>`:
  `<div class="grid"><section class="card"><div class="bar"><h2>${esc(bookSub)}练习 · ${qs.length} 题</h2><div class="row">${btn('dedup','同题去重','small')+btn('clearbook','清空本学科','link small')}</div></div>
  ${qs.map((q,i)=>(q.kind!==qs[i-1]?.kind?`<h3 class="steps">${q.kind}</h3>`:'')+qrow(q,true,i)).join('')}</section>
  <aside class="card sticky"><form id="export" class="stack"><h2>${esc(bookSub)} · A4 打印设置</h2>
  ${fld('练习册名称',input('title',b.title,'text','required maxlength=60'))}
  ${tick('answers','卷末附答案与分步解析',b.answers)+tick('sources','保留原卷与题号出处',b.sources)+tick('text','优先用可编辑文字代替原图',b.text)}
  <div class="sticker-print">${stickerPrintControl()}</div>
- <p class="sub">默认保留原题截图。若有手写批注，请检查题面。文字模式可能丢失图形与公式，请先校对。</p>
- ${missing?`<p class="banner warn">${missing} 题缺少解析。可在原题中补录，或用解题助手生成后核对。</p>`:''}
- <p class="sub">只导出当前学科。先客观题后主观题，同题型由易到难。留白可在原题里按厘米修改。</p>
+ <p class="sub">原图会保留手写批注。改用文字后，请核对图形和公式。</p>
+ ${missing?`<p class="banner warn">${missing} 题缺少解析，可在原题中补录。</p>`:''}
+ <p class="sub">当前学科单独导出。同题型由易到难，答题留白可在原题中调整。</p>
  <div class="row"><button class="primary" value="pdf">${icon('save')} 下载 PDF</button><button value="docx">下载 Word</button></div></form></aside></div>`)
 }
 function setBook(qs,t,append=false){
@@ -625,21 +601,23 @@ function dedup(){
  }
 }
 function help(){
- popup('拾卷使用说明',`<div class="stack"><h3>1　导入空白卷，另存作答材料</h3><p>优先用文字版 PDF。照片需正对纸面，尽量裁掉桌面。答题卡、参考答案和教师批改作为附件随卷保存。</p>
- <h3>2　校对后集中登分</h3><p>先看题号和框。少题点「框新题」，跨页点「接续题框」。检查分值、题型、难度和知识点。整卷登分时可用 Tab 跳题。</p>
- <h3>3　分科组卷</h3><p>在首页输入“最近三周物理电场错题”，或在错题本按考点筛选。每科都有自己的练习册，可选多个专题。组卷台顶部切换学科，分别下载 PDF 或 Word。</p>
- <p>点错题本或组卷台标题旁的贴纸，可以换一款、添加自己的图片或选「不使用」。想把贴纸留在屏幕上，取消勾选「首页打印贴纸」。</p>
- <h3>4　重练与补弱</h3><p>用纸笔作答，再点「复做」核对解析并记录结果。首次得分和复做分开。分析页先看各科，再点进学科明细，查看失分和待复做的考点。</p>
- <h3>5　题目与隐私</h3><p>六科都能选一个或多个专题离线练习。可从<a href="https://www.jyeoo.com/" target="_blank" rel="noreferrer">菁优网挑选真题 ↗</a>后自行导入。AI 需自行配置或复制提示词，发送前请去掉姓名和考号。</p>
- <p class="banner">本地数据保存在程序目录下的 data 文件夹。定期点「备份」，用法及恢复步骤见文件夹中的使用说明。演示数据独立保存。</p>
- <a class="btn" href="${demo?'/':'/?demo=1'}">${demo?'返回个人空间':'试用示例卷'}</a></div>`)
+ popup('使用说明',`<div class="stack"><h3>导入试卷</h3>
+ <p>用空白 PDF 或正面拍摄的照片。答题卡和参考答案可以作为附件保存。核对题号和选项，漏题点「框新题」，跨页点「接续题框」。</p>
+ <h3>登分和复做</h3>
+ <p>在原卷点「整卷登分」，按 Tab 换题。零分填 0，没批的留空。没得满分的题会进入错题本。复做时选「独立做对」，这道题就会移出待复做列表，原始得分保留。</p>
+ <h3>找题和打印</h3>
+ <p>在试卷库搜索“最近三周物理电场错题”，或到错题本勾选。打开「组卷台」，切换学科，下载 PDF 或 Word。每科单独保存选题和打印设置。</p>
+ <h3>备份与隐私</h3>
+ <p>试卷和成绩保存在本机的 data 文件夹。右上角的「备份」只打包当前空间。升级和恢复方法见程序目录里的《使用说明》。</p>
+ <p>解题助手可以选用。发给模型前，请去掉题图和作答里的姓名、考号等信息。</p>
+ <a class="btn" href="${demo?'/':'/?demo=1'}">${demo?'返回我的试卷库':'示例卷'}</a></div>`)
 }
 async function assist(a){
  if(dirty)return toast('请先保存题目和作答内容')
  action=a;reply=null
  const {prompt}=await api('action',{op:'prompt',id:pid,qid,action})
  popup(({solve:'解题助手',vary:'生成同考点变式',grade:'分析本题作答'})[a],`<div class="stack">
- <p class="banner">按中国高中课程要求解答。发给模型前，请先去除姓名和考号。模型可能读错公式或误判，请核对后使用。</p>
+ <p class="banner">发送前请去掉姓名和考号。核对模型给出的公式、推导和评分。</p>
  <div class="row">${btn('copy','复制提示词','primary')}${question().box?`<a class="btn" download="原题.png" href="${endpoint('asset',{id:pid,qid})}">下载题图</a>`:''}
  ${state.ai?btn('ask','发送到已配置模型','picked'):'<small>当前未配置模型，可手动转贴。</small>'}</div>
  ${fld('复制给聊天助手，有图时另附脱敏题图',area('prompt',prompt,5))}
@@ -695,7 +673,10 @@ async function click(a,v,b){
   const el=$('[name=原卷]'),files=Array.from(el.files),i=Number(v)
   const dt=new DataTransfer();[files[i],files[i-1]]=[files[i-1],files[i]];files.forEach(f=>dt.items.add(f));el.files=dt.files;showFiles(el);break}
  case 'practice':practice(v||filters.tag||'');break
- case 'phrase':phrase();break
+ case 'topic':{
+  const q=questionById.get(v)
+  if(q)go('wrong',{sub:q.p.subject,tag:q.tags[0],status:'todo'})
+  break}
  case 'review':reviewAt(v);break
  case 'original':{
   const q=all.find(q=>q.id===v);if(q)reviewAt(q.p.id,v);else toast('原卷已移至回收站');break}
@@ -780,6 +761,7 @@ async function submit(e){
   const topics=new FormData(f).getAll('topics')
   const r=await act({...values,topics,op:'practice'});dirty=false;const p=state.papers.find(p=>p.id===r.id)
   setBook(p.questions,p.title,values.placement==='append');break}
+ case 'phraseSearch':phrase(values.phrase);break
  case 'filter':filters=values;limit=40;render();break
  case 'edit':{
   const old=paper().questions.map(q=>q.id)
@@ -834,9 +816,9 @@ document.addEventListener('change',e=>{
   else if(t.name==='file')uploadSticker(t).catch(fail)
   else{
    const sub=fields.stickerSub.value,id=fields.sticker.value
-   const print=t.name==='stickerPrint'?t.checked:stickerFor(sub,stickerDraft).print
+   const print=!!id&&(t.name==='stickerPrint'?t.checked:stickerFor(sub,stickerDraft).print)
    fields.stickerPrint.disabled=!id
-   fields.stickerPrint.checked=!!id&&print
+   fields.stickerPrint.checked=print
    stickerDraft.set(sub,{id,print})
   }
   return
